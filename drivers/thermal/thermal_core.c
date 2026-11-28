@@ -68,6 +68,23 @@ void thermal_set_performance_bypass(bool enable)
 	WRITE_ONCE(performance_bypass, enable);
 }
 EXPORT_SYMBOL_GPL(thermal_set_performance_bypass);
+
+static bool critical_bypass;
+module_param(critical_bypass, bool, 0644);
+MODULE_PARM_DESC(critical_bypass,
+	"Bypass software critical/hot thermal shutdown trips");
+
+bool thermal_critical_bypassed(void)
+{
+	return READ_ONCE(critical_bypass);
+}
+EXPORT_SYMBOL_GPL(thermal_critical_bypassed);
+
+void thermal_set_critical_bypass(bool enable)
+{
+	WRITE_ONCE(critical_bypass, enable);
+}
+EXPORT_SYMBOL_GPL(thermal_set_critical_bypass);
 #endif
 
 static DEFINE_IDR(thermal_tz_idr);
@@ -458,6 +475,11 @@ static void handle_critical_trips(struct thermal_zone_device *tz,
 				int trip, enum thermal_trip_type trip_type)
 {
 	int trip_temp;
+
+#ifdef CONFIG_SOC_EXYNOS9810
+	if (READ_ONCE(critical_bypass))
+		return;
+#endif
 
 	tz->ops->get_trip_temp(tz, trip, &trip_temp);
 

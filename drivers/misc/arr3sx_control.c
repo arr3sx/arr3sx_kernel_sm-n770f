@@ -54,10 +54,19 @@ static struct pm_qos_request arr3sx_big_max_qos;
 static struct pm_qos_request arr3sx_lit_min_qos;
 static struct pm_qos_request arr3sx_lit_max_qos;
 
+enum arr3sx_thermal_mode {
+	ARR3SX_THERMAL_STOCK = 0,
+	ARR3SX_THERMAL_CUSTOM = 1,
+	ARR3SX_THERMAL_OFF = 2,
+	ARR3SX_THERMAL_MAX
+};
+
 static unsigned int cur_profile = ARR3SX_PROFILE_PERFORMANCE;
 static bool cur_oc_enable = true;
 static unsigned int cur_freq_lock_big;
 static unsigned int cur_freq_lock_lit;
+static unsigned int cur_thermal_mode = ARR3SX_THERMAL_STOCK;
+static unsigned int cur_thermal_limit_c = 85;
 
 static void arr3sx_apply_qos_locked(void)
 {
@@ -237,6 +246,68 @@ static ssize_t freq_lock_lit_store(struct kobject *kobj,
 	return count;
 }
 
+static void arr3sx_apply_thermal_locked(void)
+{
+	switch (cur_thermal_mode) {
+	case ARR3SX_THERMAL_STOCK:
+	case ARR3SX_THERMAL_CUSTOM:
+		thermal_set_performance_bypass(false);
+		thermal_set_critical_bypass(false);
+		break;
+	case ARR3SX_THERMAL_OFF:
+		thermal_set_performance_bypass(true);
+		thermal_set_critical_bypass(true);
+		break;
+	}
+}
+
+static ssize_t thermal_mode_show(struct kobject *kobj,
+				 struct kobj_attribute *attr, char *buf)
+{
+	return scnprintf(buf, PAGE_SIZE, "%u\n", cur_thermal_mode);
+}
+
+static ssize_t thermal_mode_store(struct kobject *kobj,
+				  struct kobj_attribute *attr,
+				  const char *buf, size_t count)
+{
+	unsigned int val;
+
+	if (kstrtouint(buf, 10, &val) || val >= ARR3SX_THERMAL_MAX)
+		return -EINVAL;
+
+	mutex_lock(&arr3sx_lock);
+	cur_thermal_mode = val;
+	arr3sx_apply_thermal_locked();
+	mutex_unlock(&arr3sx_lock);
+
+	pr_info("arr3sx_control: thermal_mode=%u\n", val);
+	return count;
+}
+
+static ssize_t thermal_limit_c_show(struct kobject *kobj,
+				    struct kobj_attribute *attr, char *buf)
+{
+	return scnprintf(buf, PAGE_SIZE, "%u\n", cur_thermal_limit_c);
+}
+
+static ssize_t thermal_limit_c_store(struct kobject *kobj,
+				     struct kobj_attribute *attr,
+				     const char *buf, size_t count)
+{
+	unsigned int val;
+
+	if (kstrtouint(buf, 10, &val) || val < 55 || val > 110)
+		return -EINVAL;
+
+	mutex_lock(&arr3sx_lock);
+	cur_thermal_limit_c = val;
+	mutex_unlock(&arr3sx_lock);
+
+	pr_info("arr3sx_control: thermal_limit_c=%u\n", val);
+	return count;
+}
+
 static ssize_t thermal_bypass_show(struct kobject *kobj,
 				   struct kobj_attribute *attr, char *buf)
 {
@@ -256,10 +327,12 @@ static ssize_t thermal_bypass_store(struct kobject *kobj,
 		return ret;
 
 	mutex_lock(&arr3sx_lock);
-	thermal_set_performance_bypass(val);
+	cur_thermal_mode = val ? ARR3SX_THERMAL_OFF : ARR3SX_THERMAL_STOCK;
+	arr3sx_apply_thermal_locked();
 	mutex_unlock(&arr3sx_lock);
 
-	pr_info("arr3sx_control: thermal_bypass=%u\n", val ? 1 : 0);
+	pr_info("arr3sx_control: thermal_bypass=%u (mode=%u)\n",
+		val ? 1 : 0, cur_thermal_mode);
 	return count;
 }
 
@@ -302,7 +375,10 @@ static ssize_t status_show(struct kobject *kobj, struct kobj_attribute *attr,
 			 "oc_enable=%u\n"
 			 "freq_lock_big=%u\n"
 			 "freq_lock_lit=%u\n"
+			 "thermal_mode=%u\n"
+			 "thermal_limit_c=%u\n"
 			 "thermal_bypass=%u\n"
+			 "critical_bypass=%u\n"
 			 "ocp_guard=%u\n"
 			 "ocp_limit=%u\n"
 			 "ocp_events=%u\n"
@@ -314,7 +390,10 @@ static ssize_t status_show(struct kobject *kobj, struct kobj_attribute *attr,
 			 cur_oc_enable ? 1 : 0,
 			 cur_freq_lock_big,
 			 cur_freq_lock_lit,
+			 cur_thermal_mode,
+			 cur_thermal_limit_c,
 			 thermal_performance_bypassed() ? 1 : 0,
+			 thermal_critical_bypassed() ? 1 : 0,
 			 s2mps18_get_cpu_ocp_guard() ? 1 : 0,
 			 s2mps18_get_cpu_ocp_limit(),
 			 s2mps18_get_cpu_ocp_events(),
@@ -327,6 +406,8 @@ static struct kobj_attribute oc_enable_attr = __ATTR_RW(oc_enable);
 static struct kobj_attribute profile_attr = __ATTR_RW(profile);
 static struct kobj_attribute freq_lock_big_attr = __ATTR_RW(freq_lock_big);
 static struct kobj_attribute freq_lock_lit_attr = __ATTR_RW(freq_lock_lit);
+static struct kobj_attribute thermal_mode_attr = __ATTR_RW(thermal_mode);
+static struct kobj_attribute thermal_limit_c_attr = __ATTR_RW(thermal_limit_c);
 static struct kobj_attribute thermal_bypass_attr = __ATTR_RW(thermal_bypass);
 static struct kobj_attribute ocp_guard_attr = __ATTR_RW(ocp_guard);
 static struct kobj_attribute status_attr = __ATTR_RO(status);
@@ -337,6 +418,8 @@ static struct attribute *arr3sx_attrs[] = {
 	&profile_attr.attr,
 	&freq_lock_big_attr.attr,
 	&freq_lock_lit_attr.attr,
+	&thermal_mode_attr.attr,
+	&thermal_limit_c_attr.attr,
 	&thermal_bypass_attr.attr,
 	&ocp_guard_attr.attr,
 	&status_attr.attr,

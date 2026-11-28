@@ -5,9 +5,13 @@
 
 #ifdef CONFIG_SOC_EXYNOS9810
 void thermal_set_performance_bypass(bool enable);
+void thermal_set_critical_bypass(bool enable);
+bool thermal_critical_bypassed(void);
 void exynos_hpgov_set_oc_mode(bool oc_enable);
 #else
 static inline void thermal_set_performance_bypass(bool enable) { }
+static inline void thermal_set_critical_bypass(bool enable) { }
+static inline bool thermal_critical_bypassed(void) { return false; }
 static inline void exynos_hpgov_set_oc_mode(bool oc_enable) { }
 #endif
 
