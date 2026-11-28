@@ -62,6 +62,12 @@ bool thermal_performance_bypassed(void)
 	return READ_ONCE(performance_bypass);
 }
 EXPORT_SYMBOL_GPL(thermal_performance_bypassed);
+
+void thermal_set_performance_bypass(bool enable)
+{
+	WRITE_ONCE(performance_bypass, enable);
+}
+EXPORT_SYMBOL_GPL(thermal_set_performance_bypass);
 #endif
 
 static DEFINE_IDR(thermal_tz_idr);

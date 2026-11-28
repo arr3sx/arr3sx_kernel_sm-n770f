@@ -66,6 +66,7 @@ ccflags-$(CONFIG_TZDEV) += -I$(srctree)/drivers/misc/tzdev/include
 obj-$(CONFIG_TZDEV)		+= tzdev/
 
 obj-$(CONFIG_UH)		+= uh_debug_log.o
+obj-$(CONFIG_SOC_EXYNOS9810)	+= arr3sx_control.o
 
 lkdtm-$(CONFIG_LKDTM)		+= lkdtm_core.o
 lkdtm-$(CONFIG_LKDTM)		+= lkdtm_bugs.o

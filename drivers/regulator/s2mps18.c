@@ -171,6 +171,30 @@ static void s2mps18_cpu_ocp_notify(struct s2mps18_info *info, int buck)
 	/* Keep the recovery worker off the overloaded big cluster. */
 	schedule_work_on(0, &info->cpu_ocp_work);
 }
+
+void s2mps18_set_cpu_ocp_guard(bool enable)
+{
+	WRITE_ONCE(cpu_ocp_guard, enable);
+}
+EXPORT_SYMBOL_GPL(s2mps18_set_cpu_ocp_guard);
+
+bool s2mps18_get_cpu_ocp_guard(void)
+{
+	return READ_ONCE(cpu_ocp_guard);
+}
+EXPORT_SYMBOL_GPL(s2mps18_get_cpu_ocp_guard);
+
+unsigned int s2mps18_get_cpu_ocp_limit(void)
+{
+	return READ_ONCE(cpu_ocp_limit);
+}
+EXPORT_SYMBOL_GPL(s2mps18_get_cpu_ocp_limit);
+
+unsigned int s2mps18_get_cpu_ocp_events(void)
+{
+	return READ_ONCE(cpu_ocp_events);
+}
+EXPORT_SYMBOL_GPL(s2mps18_get_cpu_ocp_events);
 #endif
 
 static unsigned int s2mps18_of_map_mode(unsigned int val) {

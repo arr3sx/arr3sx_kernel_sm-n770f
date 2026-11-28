@@ -1125,6 +1125,23 @@ static int __init exynos_hpgov_boostable(void)
 			> exynos_hpgov.maxfreq_table[QUAD]);
 }
 
+void exynos_hpgov_set_oc_mode(bool oc_enable)
+{
+	if (oc_enable) {
+		exynos_hpgov.maxfreq_table[SINGLE] = 2860000;
+		exynos_hpgov.maxfreq_table[DUAL] = 2652000;
+		exynos_hpgov.maxfreq_table[TRIPLE] = 2496000;
+		exynos_hpgov.maxfreq_table[QUAD] = 2314000;
+	} else {
+		exynos_hpgov.maxfreq_table[SINGLE] = 2704000;
+		exynos_hpgov.maxfreq_table[DUAL] = 2314000;
+		exynos_hpgov.maxfreq_table[TRIPLE] = 1794000;
+		exynos_hpgov.maxfreq_table[QUAD] = 1794000;
+	}
+	exynos_hpgov.maxfreq_table[DISABLE] = exynos_hpgov.maxfreq_table[QUAD];
+}
+EXPORT_SYMBOL_GPL(exynos_hpgov_set_oc_mode);
+
 extern struct cpumask early_cpu_mask;
 static int __init exynos_hpgov_init(void)
 {
