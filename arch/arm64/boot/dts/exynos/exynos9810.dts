@@ -7690,9 +7690,9 @@
 		ldsum_enabled = <0x0>;
 		skip_lit_enabled = <0x0>;
 		cl_busy_ratio = <0x41>;
-		dual_freq = <2860000>;
-		triple_freq = <2860000>;
-		quad_freq = <2860000>;
+		dual_freq = <2652000>;
+		triple_freq = <2496000>;
+		quad_freq = <2314000>;
 		cal-id = <0xb040003>;
 	};
 
@@ -7783,7 +7783,7 @@
 			dm-type = <0x1>;
 			min-freq = <0x9eb10>;
 			max-freq = <2860000>;
-			policy-max = <2704000>;
+			policy-max = <2860000>;
 			pm_qos-min-class = <0x5>;
 			pm_qos-max-class = <0x6>;
 			pm_qos-booting = <0x1b5fd0>;

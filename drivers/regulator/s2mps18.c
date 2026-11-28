@@ -63,11 +63,14 @@ static int buck_ocp_cnt[NUM_OCP_IRQS];
 #define CPUCL1_CAL_ID		0x0b040003
 #define CPUCL1_STOCK_MAX_KHZ	2704000
 #define CPUCL1_OCP_LIMIT_KHZ	1794000
+#define CPUCL1_OCP_RECOVER_MS	10000
 static bool cpu_ocp_guard = true;
-module_param(cpu_ocp_guard, bool, 0600);
-MODULE_PARM_DESC(cpu_ocp_guard, "Latch CPU max QoS on BUCK2 OCP above stock frequency");
+module_param(cpu_ocp_guard, bool, 0644);
+MODULE_PARM_DESC(cpu_ocp_guard, "Dynamically step down CPU max QoS on BUCK2 OCP with auto-recovery");
 static unsigned int cpu_ocp_limit;
 module_param(cpu_ocp_limit, uint, 0444);
+static unsigned int cpu_ocp_events;
+module_param(cpu_ocp_events, uint, 0444);
 #endif
 
 struct s2mps18_info {
@@ -85,7 +88,9 @@ struct s2mps18_info {
 #ifdef S2MPS18_CPU_OCP_GUARD
 	struct pm_qos_request cpu_ocp_max;
 	struct work_struct cpu_ocp_work;
-	atomic_t cpu_ocp_latched;
+	struct delayed_work cpu_ocp_recover_work;
+	atomic_t cpu_ocp_pending;
+	unsigned int cpu_ocp_target;
 	unsigned long cpu_ocp_rate;
 	bool cpu_ocp_ready;
 	bool cpu_ocp_irq_registered;
@@ -93,35 +98,76 @@ struct s2mps18_info {
 };
 
 #ifdef S2MPS18_CPU_OCP_GUARD
+static unsigned int s2mps18_next_ocp_limit(unsigned long rate, unsigned int cur_limit)
+{
+	unsigned int ref = cur_limit ? min_t(unsigned int, cur_limit, rate) : rate;
+
+	if (ref > 2704000)
+		return 2652000;
+	if (ref > 2496000)
+		return 2496000;
+	if (ref > 2314000)
+		return 2314000;
+	return CPUCL1_OCP_LIMIT_KHZ;
+}
+
+static void s2mps18_cpu_ocp_recover_work(struct work_struct *work)
+{
+	struct s2mps18_info *info = container_of(to_delayed_work(work),
+					     struct s2mps18_info,
+					     cpu_ocp_recover_work);
+
+	pm_qos_update_request(&info->cpu_ocp_max,
+			      PM_QOS_CLUSTER1_FREQ_MAX_DEFAULT_VALUE);
+	WRITE_ONCE(cpu_ocp_limit, 0);
+	pr_info("CPU_OCP_GUARD: cooldown complete, released max_qos cap\n");
+}
+
 static void s2mps18_cpu_ocp_work(struct work_struct *work)
 {
 	struct s2mps18_info *info = container_of(work, struct s2mps18_info,
 					     cpu_ocp_work);
+	unsigned int target = READ_ONCE(info->cpu_ocp_target);
 
 	/* Do not enter CPUFreq/ACPM while holding the PMIC IRQ mutex. */
-	pm_qos_update_request(&info->cpu_ocp_max, CPUCL1_OCP_LIMIT_KHZ);
-	WRITE_ONCE(cpu_ocp_limit, CPUCL1_OCP_LIMIT_KHZ);
-	pr_warn("CPU_OCP_GUARD: rate=%lu max_qos=%u kHz (latched until reboot)\n",
-		info->cpu_ocp_rate, CPUCL1_OCP_LIMIT_KHZ);
+	pm_qos_update_request(&info->cpu_ocp_max, target);
+	WRITE_ONCE(cpu_ocp_limit, target);
+	atomic_set(&info->cpu_ocp_pending, 0);
+	mod_delayed_work_on(0, system_wq, &info->cpu_ocp_recover_work,
+			    msecs_to_jiffies(CPUCL1_OCP_RECOVER_MS));
+	pr_warn("CPU_OCP_GUARD: rate=%lu max_qos=%u kHz (auto-recover in %u ms)\n",
+		info->cpu_ocp_rate, target, CPUCL1_OCP_RECOVER_MS);
 }
 
 static void s2mps18_cpu_ocp_notify(struct s2mps18_info *info, int buck)
 {
 	unsigned long rate;
+	unsigned int cur_limit, next_limit;
 
 	if (buck != 1 || !READ_ONCE(cpu_ocp_guard) ||
-	    !READ_ONCE(info->cpu_ocp_ready) ||
-	    atomic_read(&info->cpu_ocp_latched))
+	    !READ_ONCE(info->cpu_ocp_ready))
 		return;
 
 	rate = cal_dfs_get_rate(CPUCL1_CAL_ID);
-	if (rate <= CPUCL1_STOCK_MAX_KHZ)
+	if (rate <= CPUCL1_OCP_LIMIT_KHZ)
 		return;
-	if (atomic_cmpxchg(&info->cpu_ocp_latched, 0, 1))
+
+	cur_limit = READ_ONCE(cpu_ocp_limit);
+	next_limit = s2mps18_next_ocp_limit(rate, cur_limit);
+	if (cur_limit && next_limit >= cur_limit) {
+		/* Already at floor; just extend cooldown. */
+		mod_delayed_work_on(0, system_wq, &info->cpu_ocp_recover_work,
+				    msecs_to_jiffies(CPUCL1_OCP_RECOVER_MS));
+		return;
+	}
+	if (atomic_cmpxchg(&info->cpu_ocp_pending, 0, 1))
 		return;
 
 	info->cpu_ocp_rate = rate;
-	pr_warn("CPU_OCP_GUARD: BUCK2 at %lu kHz, queueing fallback\n", rate);
+	WRITE_ONCE(info->cpu_ocp_target, next_limit);
+	WRITE_ONCE(cpu_ocp_events, READ_ONCE(cpu_ocp_events) + 1);
+	pr_warn("CPU_OCP_GUARD: BUCK2 at %lu kHz, stepping down to %u kHz\n",
+		rate, next_limit);
 	/* Keep the recovery worker off the overloaded big cluster. */
 	schedule_work_on(0, &info->cpu_ocp_work);
 }
@@ -1091,7 +1137,9 @@ static int s2mps18_pmic_probe(struct platform_device *pdev)
 
 #ifdef S2MPS18_CPU_OCP_GUARD
 	INIT_WORK(&s2mps18->cpu_ocp_work, s2mps18_cpu_ocp_work);
-	atomic_set(&s2mps18->cpu_ocp_latched, 0);
+	INIT_DELAYED_WORK(&s2mps18->cpu_ocp_recover_work,
+			  s2mps18_cpu_ocp_recover_work);
+	atomic_set(&s2mps18->cpu_ocp_pending, 0);
 	pm_qos_add_request(&s2mps18->cpu_ocp_max, PM_QOS_CLUSTER1_FREQ_MAX,
 			   PM_QOS_CLUSTER1_FREQ_MAX_DEFAULT_VALUE);
 	WRITE_ONCE(s2mps18->cpu_ocp_ready, true);
@@ -1145,6 +1193,7 @@ static int s2mps18_pmic_remove(struct platform_device *pdev)
 	if (s2mps18->cpu_ocp_irq_registered)
 		synchronize_irq(buck_ocp_irqs[1]);
 	cancel_work_sync(&s2mps18->cpu_ocp_work);
+	cancel_delayed_work_sync(&s2mps18->cpu_ocp_recover_work);
 	pm_qos_remove_request(&s2mps18->cpu_ocp_max);
 #endif
 

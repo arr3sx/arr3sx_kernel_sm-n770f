@@ -668,7 +668,7 @@ static void vclk_unlock_cpucl1_oc(struct vclk *vclk)
 		return;
 	i = of_property_read_u32(np, "samsung,cpucl1-oc-max-khz", &rate);
 	of_node_put(np);
-	if (i || rate != 2860000)
+	if (i || rate <= 2704000 || rate > 2886000)
 		return;
 
 	/* Expose an existing ECT level; leave ACPM voltages/PLL data intact. */
