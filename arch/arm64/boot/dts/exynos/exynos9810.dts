@@ -3551,6 +3551,7 @@
 	ect {
 		parameter_address = <0xa0000000>;
 		parameter_size = <0x32000>;
+		samsung,cpucl1-oc-max-khz = <2860000>;
 	};
 
 	chosen {
@@ -7689,9 +7690,9 @@
 		ldsum_enabled = <0x0>;
 		skip_lit_enabled = <0x0>;
 		cl_busy_ratio = <0x41>;
-		dual_freq = <0x234f10>;
-		triple_freq = <0x1b5fd0>;
-		quad_freq = <0x1b5fd0>;
+		dual_freq = <2860000>;
+		triple_freq = <2860000>;
+		quad_freq = <2860000>;
 		cal-id = <0xb040003>;
 	};
 
@@ -7781,8 +7782,8 @@
 			cal-id = <0xb040003>;
 			dm-type = <0x1>;
 			min-freq = <0x9eb10>;
-			max-freq = <0x1b5fd0>;
-			policy-max = <0x1b5fd0>;
+			max-freq = <2860000>;
+			policy-max = <2704000>;
 			pm_qos-min-class = <0x5>;
 			pm_qos-max-class = <0x6>;
 			pm_qos-booting = <0x1b5fd0>;

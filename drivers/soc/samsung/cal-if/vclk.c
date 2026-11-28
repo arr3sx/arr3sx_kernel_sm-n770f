@@ -1,6 +1,7 @@
 #include <linux/types.h>
 #include <linux/kernel.h>
 #include <linux/io.h>
+#include <linux/of.h>
 #include <soc/samsung/ect_parser.h>
 
 #include "cmucal.h"
@@ -651,6 +652,38 @@ minmax_skip:
 	return ret;
 }
 
+static void vclk_unlock_cpucl1_oc(struct vclk *vclk)
+{
+#ifdef CONFIG_SOC_EXYNOS9810
+	struct device_node *np;
+	unsigned int rate;
+	int i;
+
+	if (strcmp(vclk->name, "dvfs_cpucl1") ||
+	    asv_table_ver != 6 || vclk->max_freq != 2704000)
+		return;
+
+	np = of_find_node_by_path("/ect");
+	if (!np)
+		return;
+	i = of_property_read_u32(np, "samsung,cpucl1-oc-max-khz", &rate);
+	of_node_put(np);
+	if (i || rate != 2860000)
+		return;
+
+	/* Expose an existing ECT level; leave ACPM voltages/PLL data intact. */
+	for (i = 0; i < vclk->num_rates; i++) {
+		if (vclk->lut[i].rate != rate)
+			continue;
+		vclk->max_freq = rate;
+		pr_info("CPUCL1 OC: unlocked %u kHz (ASV %u)\n",
+			rate, asv_table_ver);
+		return;
+	}
+	pr_warn("CPUCL1 OC: requested ECT level %u kHz is missing\n", rate);
+#endif
+}
+
 static void vclk_bind(void)
 {
 	struct vclk *vclk;
@@ -678,6 +711,8 @@ static void vclk_bind(void)
 			if (ret)
 				pr_err("ECT ASV [%s] not found %d\n",
 					vclk->name, ret);
+			else
+				vclk_unlock_cpucl1_oc(vclk);
 		}
 	}
 }
