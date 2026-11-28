@@ -31,6 +31,12 @@
 #include <linux/exynos-ss.h>
 #include <linux/debugfs.h>
 #include <linux/interrupt.h>
+#if defined(CONFIG_SOC_EXYNOS9810) && defined(CONFIG_ARM_EXYNOS_ACME)
+#define S2MPS18_CPU_OCP_GUARD
+#include <linux/pm_qos.h>
+#include <linux/workqueue.h>
+#include <soc/samsung/cal-if.h>
+#endif
 #ifdef CONFIG_SEC_PM_DEBUG
 #include <linux/sec_pm_debug.h>
 #endif /* CONFIG_SEC_PM_DEBUG */
@@ -53,6 +59,17 @@ static int th140C_count;
 static int buck_ocp_irqs[NUM_OCP_IRQS];
 static int buck_ocp_cnt[NUM_OCP_IRQS];
 
+#ifdef S2MPS18_CPU_OCP_GUARD
+#define CPUCL1_CAL_ID		0x0b040003
+#define CPUCL1_STOCK_MAX_KHZ	2704000
+#define CPUCL1_OCP_LIMIT_KHZ	1794000
+static bool cpu_ocp_guard = true;
+module_param(cpu_ocp_guard, bool, 0600);
+MODULE_PARM_DESC(cpu_ocp_guard, "Latch CPU max QoS on BUCK2 OCP above stock frequency");
+static unsigned int cpu_ocp_limit;
+module_param(cpu_ocp_limit, uint, 0444);
+#endif
+
 struct s2mps18_info {
 	struct regulator_dev *rdev[S2MPS18_REGULATOR_MAX];
 	unsigned int opmode[S2MPS18_REGULATOR_MAX];
@@ -65,7 +82,50 @@ struct s2mps18_info {
 	u8 adc_en_val;
 	int th120C_irq;
 	int th140C_irq;
+#ifdef S2MPS18_CPU_OCP_GUARD
+	struct pm_qos_request cpu_ocp_max;
+	struct work_struct cpu_ocp_work;
+	atomic_t cpu_ocp_latched;
+	unsigned long cpu_ocp_rate;
+	bool cpu_ocp_ready;
+	bool cpu_ocp_irq_registered;
+#endif
 };
+
+#ifdef S2MPS18_CPU_OCP_GUARD
+static void s2mps18_cpu_ocp_work(struct work_struct *work)
+{
+	struct s2mps18_info *info = container_of(work, struct s2mps18_info,
+					     cpu_ocp_work);
+
+	/* Do not enter CPUFreq/ACPM while holding the PMIC IRQ mutex. */
+	pm_qos_update_request(&info->cpu_ocp_max, CPUCL1_OCP_LIMIT_KHZ);
+	WRITE_ONCE(cpu_ocp_limit, CPUCL1_OCP_LIMIT_KHZ);
+	pr_warn("CPU_OCP_GUARD: rate=%lu max_qos=%u kHz (latched until reboot)\n",
+		info->cpu_ocp_rate, CPUCL1_OCP_LIMIT_KHZ);
+}
+
+static void s2mps18_cpu_ocp_notify(struct s2mps18_info *info, int buck)
+{
+	unsigned long rate;
+
+	if (buck != 1 || !READ_ONCE(cpu_ocp_guard) ||
+	    !READ_ONCE(info->cpu_ocp_ready) ||
+	    atomic_read(&info->cpu_ocp_latched))
+		return;
+
+	rate = cal_dfs_get_rate(CPUCL1_CAL_ID);
+	if (rate <= CPUCL1_STOCK_MAX_KHZ)
+		return;
+	if (atomic_cmpxchg(&info->cpu_ocp_latched, 0, 1))
+		return;
+
+	info->cpu_ocp_rate = rate;
+	pr_warn("CPU_OCP_GUARD: BUCK2 at %lu kHz, queueing fallback\n", rate);
+	/* Keep the recovery worker off the overloaded big cluster. */
+	schedule_work_on(0, &info->cpu_ocp_work);
+}
+#endif
 
 static unsigned int s2mps18_of_map_mode(unsigned int val) {
 	switch (val) {
@@ -829,10 +889,16 @@ static irqreturn_t s2mps18_buck_ocp_irq(int irq, void *data)
 		}
 	}
 	mutex_unlock(&s2mps18->lock);
+	if (i == NUM_OCP_IRQS)
+		return IRQ_NONE;
 	desc = irq_to_desc(irq);
 	if (desc && desc->action && desc->action->name)
 		pr_info("BUCK OCP IRQ %d, %s, count: (%d)\n", irq, desc->action->name,
 			buck_ocp_cnt[i]);
+
+#ifdef S2MPS18_CPU_OCP_GUARD
+	s2mps18_cpu_ocp_notify(s2mps18, i);
+#endif
 
 	return IRQ_HANDLED;
 }
@@ -1023,11 +1089,19 @@ static int s2mps18_pmic_probe(struct platform_device *pdev)
 			s2mps18->th140C_irq, ret);
 	}
 
+#ifdef S2MPS18_CPU_OCP_GUARD
+	INIT_WORK(&s2mps18->cpu_ocp_work, s2mps18_cpu_ocp_work);
+	atomic_set(&s2mps18->cpu_ocp_latched, 0);
+	pm_qos_add_request(&s2mps18->cpu_ocp_max, PM_QOS_CLUSTER1_FREQ_MAX,
+			   PM_QOS_CLUSTER1_FREQ_MAX_DEFAULT_VALUE);
+	WRITE_ONCE(s2mps18->cpu_ocp_ready, true);
+#endif
 	for (i = 0; i < NUM_OCP_IRQS; i++) {
 		sprintf(buck_ocp_irqname[i], "B%d-OCP-irq", i + 1);
 
 		pr_info("Request %s interrupt\n", buck_ocp_irqname[i]);
 
+		buck_ocp_irqs[i] = buck_ocp_irq + i;
 		ret = devm_request_threaded_irq(&pdev->dev, buck_ocp_irq + i,
 				NULL, s2mps18_buck_ocp_irq, 0,
 				buck_ocp_irqname[i], s2mps18);
@@ -1035,7 +1109,10 @@ static int s2mps18_pmic_probe(struct platform_device *pdev)
 			dev_err(&pdev->dev, "Failed to request BUCK OCP: %d: %d\n",
 					i + 1, ret);
 
-		buck_ocp_irqs[i] = buck_ocp_irq + i;
+#ifdef S2MPS18_CPU_OCP_GUARD
+		if (i == 1 && !ret)
+			s2mps18->cpu_ocp_irq_registered = true;
+#endif
 	}
 
 #ifdef CONFIG_DEBUG_FS
@@ -1062,6 +1139,14 @@ static int s2mps18_pmic_remove(struct platform_device *pdev)
 {
 	struct s2mps18_info *s2mps18 = platform_get_drvdata(pdev);
 	int i;
+
+#ifdef S2MPS18_CPU_OCP_GUARD
+	WRITE_ONCE(s2mps18->cpu_ocp_ready, false);
+	if (s2mps18->cpu_ocp_irq_registered)
+		synchronize_irq(buck_ocp_irqs[1]);
+	cancel_work_sync(&s2mps18->cpu_ocp_work);
+	pm_qos_remove_request(&s2mps18->cpu_ocp_max);
+#endif
 
 #ifdef CONFIG_DEBUG_FS
 	debugfs_remove_recursive(s2mps18_i2cdata);
