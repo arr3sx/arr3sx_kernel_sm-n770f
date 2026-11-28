@@ -57,7 +57,7 @@ int gpex_thermal_gpu_throttle(int freq)
 {
 	int ret = 0;
 
-	if (!thermal.tmu_enabled) {
+	if (thermal_performance_bypassed() || !thermal.tmu_enabled) {
 		ret = gpex_clock_lock_clock(GPU_CLOCK_MAX_UNLOCK, TMU_LOCK, 0);
 		/* TODO: print warning that gpu must be throttled, but gpu thermal is disabled */
 		return ret;

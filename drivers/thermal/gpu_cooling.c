@@ -633,6 +633,9 @@ static int gpufreq_set_cur_state(struct thermal_cooling_device *cdev,
 {
 	struct gpufreq_cooling_device *gpufreq_device = cdev->devdata;
 
+	if (thermal_performance_bypassed())
+		state = 0;
+
 	return gpufreq_apply_cooling(gpufreq_device, state);
 }
 

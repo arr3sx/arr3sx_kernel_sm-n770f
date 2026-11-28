@@ -31,6 +31,15 @@
 #include <linux/workqueue.h>
 #include <uapi/linux/thermal.h>
 
+#if defined(CONFIG_SOC_EXYNOS9810) && defined(CONFIG_THERMAL)
+bool thermal_performance_bypassed(void);
+#else
+static inline bool thermal_performance_bypassed(void)
+{
+	return false;
+}
+#endif
+
 #define THERMAL_TRIPS_NONE	-1
 #define THERMAL_MAX_TRIPS	12
 

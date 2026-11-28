@@ -643,6 +643,9 @@ static int cpufreq_set_cur_state(struct thermal_cooling_device *cdev,
 	unsigned int cpu = cpumask_any(&cpufreq_device->allowed_cpus);
 	unsigned int clip_freq;
 
+	if (thermal_performance_bypassed())
+		state = 0;
+
 	/* Request state should be less than max_level */
 	if (WARN_ON(state > cpufreq_device->max_level))
 		return -EINVAL;

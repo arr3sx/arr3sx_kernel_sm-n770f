@@ -50,6 +50,20 @@ MODULE_AUTHOR("Zhang Rui");
 MODULE_DESCRIPTION("Generic thermal management sysfs support");
 MODULE_LICENSE("GPL v2");
 
+#ifdef CONFIG_SOC_EXYNOS9810
+/* Keep temperature reporting and critical trips active. */
+static bool performance_bypass;
+module_param(performance_bypass, bool, 0644);
+MODULE_PARM_DESC(performance_bypass,
+	"Bypass CPU/GPU thermal frequency and CPU hotplug limits (next thermal update)");
+
+bool thermal_performance_bypassed(void)
+{
+	return READ_ONCE(performance_bypass);
+}
+EXPORT_SYMBOL_GPL(thermal_performance_bypassed);
+#endif
+
 static DEFINE_IDR(thermal_tz_idr);
 static DEFINE_IDR(thermal_cdev_idr);
 static DEFINE_MUTEX(thermal_idr_lock);

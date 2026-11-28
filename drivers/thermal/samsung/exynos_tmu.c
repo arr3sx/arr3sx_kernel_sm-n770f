@@ -869,7 +869,14 @@ static int exynos9810_tmu_read(struct exynos_tmu_data *data)
 #endif
 
 	if (data->hotplug_enable) {
-		if ((stat == 2) && !cpufreq_limited) {
+		if (thermal_performance_bypassed()) {
+			if (cpufreq_limited) {
+				pm_qos_update_request(
+					&thermal_cpu_limit_request,
+					PM_QOS_CLUSTER1_FREQ_MAX_DEFAULT_VALUE);
+				cpufreq_limited = false;
+			}
+		} else if ((stat == 2) && !cpufreq_limited) {
 			pm_qos_update_request(&thermal_cpu_limit_request,
 					data->limited_frequency);
 			cpufreq_limited = true;
@@ -1158,6 +1165,15 @@ static int exynos_throttle_cpu_hotplug(void *p, int temp)
 {
 	struct exynos_tmu_data *data = p;
 	int ret = 0;
+
+	if (thermal_performance_bypassed()) {
+		if (is_cpu_hotplugged_out) {
+			pm_qos_update_request(&thermal_cpu_hotplug_request,
+					num_possible_cpus());
+			is_cpu_hotplugged_out = false;
+		}
+		return 0;
+	}
 
 	temp = temp / MCELSIUS;
 
