@@ -1,4 +1,6 @@
-#!/bin/bash
-export PATH=$HOME/.local/share/mamba/envs/py2/bin:$PATH
+#!/usr/bin/env bash
+set -euo pipefail
+
+export PATH="$HOME/.local/share/mamba/envs/py2/bin:$PATH"
 python --version
-./build_kernel.sh clean
+exec ./build_kernel.sh "${@:-clean}"

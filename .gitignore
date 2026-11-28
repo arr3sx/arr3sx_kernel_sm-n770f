@@ -1,3 +1,7 @@
 buildtools/
 buildtootls/
 rkp_cfp/tmp/
+/BakaSU
+/drivers/kernelsu
+/*.img
+/*.img.sha256
