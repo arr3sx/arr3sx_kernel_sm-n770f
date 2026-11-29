@@ -138,9 +138,8 @@ void exynos_hpgov_validate_scale(unsigned int cpu, unsigned int target_freq)
 	max_freq = exynos_hpgov.maxfreq_table[cur_mode];
 
 	if (max_freq < target_freq) {
-		pr_info("%s: max_freq %u, target_freq %u, cur_mode %d\n",
+		pr_warn_ratelimited("%s: max_freq %u < target_freq %u (cur_mode %d)\n",
 			__func__, max_freq, target_freq, cur_mode);
-		BUG_ON(true);
 	}
 
 	return;
@@ -1139,6 +1138,8 @@ void exynos_hpgov_set_oc_mode(bool oc_enable)
 		exynos_hpgov.maxfreq_table[QUAD] = 1794000;
 	}
 	exynos_hpgov.maxfreq_table[DISABLE] = exynos_hpgov.maxfreq_table[QUAD];
+	if (cpu_online(4))
+		cpufreq_update_policy(4);
 }
 EXPORT_SYMBOL_GPL(exynos_hpgov_set_oc_mode);
 
