@@ -22,6 +22,7 @@ Custom Linux `4.9.191` kernel for the Samsung Galaxy Note 10 Lite (**SM-N770F**,
 - **Mali-G72 GPU Overclocking (`598 MHz`)**
   - Unlocks the factory-calibrated `598 MHz` frequency step from the hardware ECT `dvfs_g3d` table (stock max `572 MHz`).
 - **Network & Memory Enhancements**
+  - **Built-in WireGuard (`CONFIG_WIREGUARD=y`)** with ARM64 hardware-accelerated `chacha20` and `poly1305`.
   - **TCP BBR** congestion control with **FQ** packet pacing (`CONFIG_TCP_CONG_BBR`, `CONFIG_NET_SCH_FQ`).
   - **LZ4 / LZ4HC / ZSTD** compression algorithms enabled for `zRAM`.
 - **Unified Sysfs Control Interface (`/sys/kernel/arr3sx/`)**
