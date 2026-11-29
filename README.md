@@ -19,6 +19,11 @@ Custom Linux `4.9.191` kernel for the Samsung Galaxy Note 10 Lite (**SM-N770F**,
   - `0` (**Stock**): Default Samsung thermal trips (`60 °C` switch-on / `83 °C` throttle / `115 °C` critical).
   - `1` (**Custom**): User-configurable throttle target (`55–110 °C`).
   - `2` (**Full off**): Bypasses software thermal throttling and software critical reboot (hardware protection remains).
+- **Mali-G72 GPU Overclocking (`598 MHz`)**
+  - Unlocks the factory-calibrated `598 MHz` frequency step from the hardware ECT `dvfs_g3d` table (stock max `572 MHz`).
+- **Network & Memory Enhancements**
+  - **TCP BBR** congestion control with **FQ** packet pacing (`CONFIG_TCP_CONG_BBR`, `CONFIG_NET_SCH_FQ`).
+  - **LZ4 / LZ4HC / ZSTD** compression algorithms enabled for `zRAM`.
 - **Unified Sysfs Control Interface (`/sys/kernel/arr3sx/`)**
   - Single-read telemetry (`status`) and clean write nodes for profiles, overclocking, cluster frequency locks, thermal modes, and OCP guard.
 - **KernelSU / BakaSU Support**
