@@ -1,0 +1,123 @@
+[CENTER]
+[IMG]https://raw.githubusercontent.com/arr3sx/arr3sx_kernel_manager/main/app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png[/IMG]
+[SIZE="6"][B][KERNEL][4.9.191][OC] arr3sx_kernel v1.0 for Samsung Galaxy Note 10 Lite[/B][/SIZE]
+[SIZE="4"][B]Exynos 9810 | SM-N770F (r7) | OneUI & AOSP[/B][/SIZE]
+
+[SIZE="3"][COLOR="Red"][B]* * * Your warranty is now void. * * *[/B][/COLOR][/SIZE]
+[I]I am not responsible for bricked devices, dead SD cards, thermonuclear war, or you getting fired because the alarm app failed. Please do some research if you have any concerns about features included in this kernel before flashing it![/I]
+[/CENTER]
+
+[HR][/HR]
+
+[SIZE="5"][B]📌 Introduction[/B][/SIZE]
+[B]arr3sx_kernel[/B] is an advanced, performance and battery-oriented custom kernel built for the [B]Samsung Galaxy Note 10 Lite (SM-N770F / r7)[/B] powered by the Exynos 9810 chipset.
+
+Unlike blind overclocking implementations, this kernel features a dynamic per-active-core CPU scaling engine with hardware PMIC OCP safety, a rock-solid Mali-G72 GPU overclock, built-in WireGuard directly in the kernel tree, Google BBR network acceleration, next-gen zRAM compression, and a bespoke companion manager built with Jetpack Compose & Material 3 Expressive.
+
+[HR][/HR]
+
+[SIZE="5"][B]⚡ Key Features[/B][/SIZE]
+
+[B]1. Dynamic Per-Core CPU Overclock & Hotplug Governor[/B]
+[LIST]
+[*]Overclocked M3 Cheetah performance cores with intelligent dynamic core scaling:
+[LIST]
+[*][B]1 Core Active:[/B] 2860 MHz (Stock: 2704 MHz)
+[*][B]2 Cores Active:[/B] 2652 MHz (Stock: 2314 MHz)
+[*][B]3 Cores Active:[/B] 2496 MHz (Stock: 1794 MHz)
+[*][B]4 Cores Active:[/B] 2314 MHz (Stock: 1794 MHz)
+[/LIST]
+[*][B]PMIC BUCK2 OCP Guard:[/B] Automatically limits 4-core sustained load to 2314 MHz to prevent PMIC BUCK2 Over-Current Protection (OCP) shutdowns, while allowing single and dual-core bursts up to 2860 MHz.
+[*][B]Panic-Free Dynamic OC Switch:[/B] Toggle OC on/off on the fly via [FONT="Courier New"]/sys/kernel/arr3sx/oc_enable[/FONT] without kernel panics or governor BUG_ON crashes.
+[*][B]3-Tier Thermal Protection Engine:[/B]
+[LIST]
+[*]Mode 0: Stock / Safe thermal throttling curves.
+[*]Mode 1: Aggressive / Performance profile for prolonged gaming.
+[*]Mode 2: Extreme profile for benching and raw throughput.
+[/LIST]
+[/LIST]
+
+[B]2. Graphics (Mali-G72 MP18)[/B]
+[LIST]
+[*][B]598 MHz GPU Overclock:[/B] Device tree (`exynos9810.dts`) un-gated to expose hardware-calibrated ECT 598 MHz level @ 725 mV.
+[*][B]Dynamic GPU Clock Capping:[/B] User-configurable clock limit via [FONT="Courier New"]/sys/kernel/arr3sx/gpu_max_clock[/FONT].
+[/LIST]
+
+[B]3. Networking & Connectivity[/B]
+[LIST]
+[*][B]In-Tree Built-in WireGuard (`CONFIG_WIREGUARD=y`):[/B] Full in-kernel WireGuard implementation accelerated with ARM64 NEON crypto instructions. Eliminates userspace context-switching overhead and battery drain.
+[*][B]Google BBR TCP Congestion Control (`CONFIG_TCP_CONG_BBR=y`):[/B] Model-based TCP pacing maximizing throughput and minimizing latency over lossy Wi-Fi and mobile networks.
+[*][B]FQ Queueing Discipline (`CONFIG_NET_SCH_FQ=y`):[/B] Enables hardware-timed packet pacing.
+[/LIST]
+
+[B]4. Memory & I/O Optimization[/B]
+[LIST]
+[*][B]Next-Gen zRAM Crypto Algorithms:[/B] Built-in [B]ZSTD[/B], [B]LZ4[/B], and [B]LZ4HC[/B] compression engines for faster multitasking and superior compression ratios over legacy LZO.
+[*][B]MIF & CAM Devfreq Boost:[/B] Lock memory bus (LPDDR4x @ 1794 MHz) and camera ISP frequencies on demand to eliminate UI micro-stutters and camera shutter lag.
+[/LIST]
+
+[B]5. Battery & Hardware Tweaks[/B]
+[LIST]
+[*][B]Battery Slate Mode (Charging Bypass):[/B] Direct power supply from the charger without routing through battery chemistry. Stops thermal degradation during heavy gaming sessions.
+[*][B]USB Fast Charge:[/B] Boosts charge current intake from standard PC / USB ports.
+[*][B]SIOP Charging Throttle Control:[/B] Set battery charging thermal throttle ceiling (10% - 100%).
+[*][B]High Brightness Mode (HBM):[/B] Force max outdoor panel luminance for enhanced direct-sunlight readability.
+[/LIST]
+
+[B]6. Modern Companion App: arr3sx Kernel Manager[/B]
+[LIST]
+[*]Built with 100% Kotlin + Jetpack Compose & Material 3 Expressive.
+[*]Real-time frequency sparklines, thermal sensors, and battery health telemetry.
+[*]Quick Settings Tile support for instant profile toggles.
+[*]Apply-on-boot engine (`BootReceiver`) to persist user settings across reboots.
+[/LIST]
+
+[HR][/HR]
+
+[SIZE="5"][B]📥 Downloads & Source Code[/B][/SIZE]
+
+[LIST]
+[*][B]Kernel Source:[/B] [URL="https://github.com/arr3sx/arr3sx_kernel_sm-n770f"]GitHub - arr3sx_kernel_sm-n770f[/URL]
+[*][B]Kernel Manager Source & APK:[/B] [URL="https://github.com/arr3sx/arr3sx_kernel_manager"]GitHub - arr3sx_kernel_manager[/URL]
+[/LIST]
+
+[HR][/HR]
+
+[SIZE="5"][B]🛠️ Installation Guide[/B][/SIZE]
+
+[B]Prerequisites:[/B]
+[LIST]
+[*]Samsung Galaxy Note 10 Lite ([B]SM-N770F[/B]) with unlocked bootloader.
+[*]Custom Recovery (TWRP / OrangeFox) installed.
+[*]Root access (Magisk or KernelSU) recommended for manager features.
+[/LIST]
+
+[B]Steps:[/B]
+[OL]
+[*]Reboot to recovery mode (TWRP).
+[*]Take a full Nandroid backup of your current [B]Boot[/B] partition (recommended).
+[*]Flash the [FONT="Courier New"]arr3sx_kernel_sm-n770f-*.zip[/FONT].
+[*]Wipe Dalvik / ART Cache (optional, but clean).
+[*]Reboot system.
+[*]Install [B]arr3sx Kernel Manager[/B] APK and grant Superuser (root) permission.
+[/OL]
+
+[HR][/HR]
+
+[SIZE="5"][B]📋 Technical Information[/B][/SIZE]
+[LIST]
+[*][B]Kernel Version:[/B] Linux 4.9.191
+[*][B]Target Device:[/B] Samsung Galaxy Note 10 Lite (SM-N770F / r7)
+[*][B]Toolchain / Compiler:[/B] AOSP Clang / GCC aarch64-linux-android-
+[*][B]SELinux Status:[/B] Permissive / Enforcing
+[*][B]Release Status:[/B] Stable
+[/LIST]
+
+[HR][/HR]
+
+[SIZE="5"][B]🤝 Credits & Acknowledgements[/B][/SIZE]
+[LIST]
+[*]Samsung Open Source Release Center (OSRC) for base kernel sources.
+[*]Linux Kernel & Android Open Source Project contributors.
+[*]Jason A. Donenfeld for WireGuard.
+[/LIST]
