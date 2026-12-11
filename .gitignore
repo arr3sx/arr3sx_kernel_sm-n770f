@@ -5,3 +5,4 @@ rkp_cfp/tmp/
 /drivers/kernelsu
 /*.img
 /*.img.sha256
+.agents

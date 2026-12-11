@@ -10,9 +10,9 @@ config DRM_EXYNOS
 if DRM_EXYNOS
 
 config DRM_EXYNOS_IOMMU
-	bool
+	bool "Exynos DRM IOMMU support"
 	depends on EXYNOS_IOMMU
-	default y
+	default n
 
 comment "CRTCs"
 
@@ -35,6 +35,13 @@ config DRM_EXYNOS7_DECON
 	select FB_MODE_HELPERS
 	help
 	  Choose this option if you want to use Exynos DECON for DRM.
+
+config DRM_EXYNOS9810_DECON
+	bool "DECON on Exynos9810"
+	depends on EXYNOS_DECON_9810 && EXYNOS_DECON_FB
+	select FB_MODE_HELPERS
+	help
+	  Choose this option if you want to use Exynos9810 DPU/DECON for DRM.
 
 config DRM_EXYNOS_MIXER
 	bool "Mixer"
@@ -64,6 +71,15 @@ config DRM_EXYNOS_DSI
 	default n
 	help
 	  This enables support for Exynos MIPI-DSI device.
+
+config DRM_EXYNOS9810_DSI
+	bool "Exynos9810 MIPI-DSI host"
+	depends on DRM_EXYNOS9810_DECON
+	select DRM_MIPI_DSI
+	select DRM_PANEL
+	default n
+	help
+	  This enables support for Exynos9810 DSIM MIPI-DSI device.
 
 config DRM_EXYNOS_DP
 	bool "EXYNOS specific extensions for Analogix DP driver"

@@ -8,6 +8,9 @@ config EXYNOS_DECON_FB
 	bool "Samsung DECON Framebuffer driver"
 	depends on EXYNOS_DECON_9810
 	select MEDIA_EXYNOS
+	select FB_CFB_FILLRECT
+	select FB_CFB_COPYAREA
+	select FB_CFB_IMAGEBLIT
 	default y
 	help
 	  Say Y here if you want support for the DECON in Samsung S5P SoCs.

@@ -117,6 +117,42 @@ static void exynos_drm_crtc_destroy(struct drm_crtc *crtc)
 	kfree(exynos_crtc);
 }
 
+static const struct drm_prop_enum_list exynos_color_mode_enum_list[] = {
+	{ 0, "Native" },
+	{ 1, "DCI-P3" },
+	{ 2, "SRGB" },
+};
+
+static int exynos_drm_crtc_atomic_get_property(struct drm_crtc *crtc,
+					       const struct drm_crtc_state *state,
+					       struct drm_property *property,
+					       uint64_t *val)
+{
+	struct exynos_drm_crtc *exynos_crtc = to_exynos_crtc(crtc);
+
+	if (property == exynos_crtc->color_mode_prop) {
+		*val = exynos_crtc->color_mode;
+		return 0;
+	}
+
+	return -EINVAL;
+}
+
+static int exynos_drm_crtc_atomic_set_property(struct drm_crtc *crtc,
+					       struct drm_crtc_state *state,
+					       struct drm_property *property,
+					       uint64_t val)
+{
+	struct exynos_drm_crtc *exynos_crtc = to_exynos_crtc(crtc);
+
+	if (property == exynos_crtc->color_mode_prop) {
+		exynos_crtc->color_mode = (u32)val;
+		return 0;
+	}
+
+	return -EINVAL;
+}
+
 static const struct drm_crtc_funcs exynos_crtc_funcs = {
 	.set_config	= drm_atomic_helper_set_config,
 	.page_flip	= drm_atomic_helper_page_flip,
@@ -124,6 +160,8 @@ static const struct drm_crtc_funcs exynos_crtc_funcs = {
 	.reset = drm_atomic_helper_crtc_reset,
 	.atomic_duplicate_state = drm_atomic_helper_crtc_duplicate_state,
 	.atomic_destroy_state = drm_atomic_helper_crtc_destroy_state,
+	.atomic_get_property = exynos_drm_crtc_atomic_get_property,
+	.atomic_set_property = exynos_drm_crtc_atomic_set_property,
 };
 
 struct exynos_drm_crtc *exynos_drm_crtc_create(struct drm_device *drm_dev,
@@ -136,6 +174,7 @@ struct exynos_drm_crtc *exynos_drm_crtc_create(struct drm_device *drm_dev,
 	struct exynos_drm_crtc *exynos_crtc;
 	struct exynos_drm_private *private = drm_dev->dev_private;
 	struct drm_crtc *crtc;
+	struct drm_property *prop;
 	int ret;
 
 	exynos_crtc = kzalloc(sizeof(*exynos_crtc), GFP_KERNEL);
@@ -157,6 +196,21 @@ struct exynos_drm_crtc *exynos_drm_crtc_create(struct drm_device *drm_dev,
 		goto err_crtc;
 
 	drm_crtc_helper_add(crtc, &exynos_crtc_helper_funcs);
+
+	list_for_each_entry(prop, &drm_dev->mode_config.property_list, head) {
+		if (!strcmp(prop->name, "color mode")) {
+			exynos_crtc->color_mode_prop = prop;
+			break;
+		}
+	}
+	if (!exynos_crtc->color_mode_prop)
+		exynos_crtc->color_mode_prop = drm_property_create_enum(
+			drm_dev, 0, "color mode",
+			exynos_color_mode_enum_list,
+			ARRAY_SIZE(exynos_color_mode_enum_list));
+	if (exynos_crtc->color_mode_prop)
+		drm_object_attach_property(&crtc->base,
+					   exynos_crtc->color_mode_prop, 0);
 
 	return exynos_crtc;
 

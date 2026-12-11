@@ -19,6 +19,7 @@
 #include <linux/pinctrl/consumer.h>
 #include <linux/irq.h>
 #include <media/v4l2-subdev.h>
+#include <video/exynos9810_drm_bridge.h>
 #if defined(CONFIG_EXYNOS_WD_DVFS)
 #include <linux/exynos-wd.h>
 #endif
@@ -39,6 +40,7 @@ static irqreturn_t decon_irq_handler(int irq, void *dev_data)
 	struct decon_device *decon = dev_data;
 	u32 irq_sts_reg;
 	u32 ext_irq = 0;
+	bool frame_done = false;
 #if defined(CONFIG_EXYNOS_COMMON_PANEL)
 	ktime_t timestamp = ktime_get();
 #endif
@@ -62,6 +64,7 @@ static irqreturn_t decon_irq_handler(int irq, void *dev_data)
 	if (irq_sts_reg & DPU_FRAME_DONE_INT_PEND) {
 		DPU_EVENT_LOG(DPU_EVT_DECON_FRAMEDONE, &decon->sd, ktime_set(0, 0));
 		decon_hiber_trig_reset(decon);
+		frame_done = true;
 		if (decon->state == DECON_STATE_TUI)
 			decon_info("%s:%d TUI Frame Done\n", __func__, __LINE__);
 #if defined(CONFIG_EXYNOS_COMMON_PANEL)
@@ -83,6 +86,8 @@ static irqreturn_t decon_irq_handler(int irq, void *dev_data)
 
 irq_end:
 	spin_unlock(&decon->slock);
+	if (frame_done)
+		exynos9810_dpu_notify_drm_vblank();
 	return IRQ_HANDLED;
 }
 

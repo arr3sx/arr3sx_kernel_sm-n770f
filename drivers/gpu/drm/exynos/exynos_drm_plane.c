@@ -110,8 +110,10 @@ static void exynos_plane_mode_set(struct exynos_drm_plane_state *exynos_state)
 	/* set drm framebuffer data. */
 	exynos_state->src.x = src_x;
 	exynos_state->src.y = src_y;
-	exynos_state->src.w = (actual_w * exynos_state->h_ratio) >> 16;
-	exynos_state->src.h = (actual_h * exynos_state->v_ratio) >> 16;
+	exynos_state->src.w = (actual_w == crtc_w) ? src_w :
+		((actual_w * exynos_state->h_ratio) >> 16);
+	exynos_state->src.h = (actual_h == crtc_h) ? src_h :
+		((actual_h * exynos_state->v_ratio) >> 16);
 
 	/* set plane range to be displayed. */
 	exynos_state->crtc.x = crtc_x;
@@ -142,6 +144,12 @@ static void exynos_drm_plane_reset(struct drm_plane *plane)
 		plane->state = &exynos_state->base;
 		plane->state->plane = plane;
 		plane->state->zpos = exynos_plane->config->zpos;
+		exynos_state->alpha = 0xffff;
+		exynos_state->pixel_blend_mode = 1; /* Pre-multiplied */
+		exynos_state->standard = 0; /* Unspecified */
+		exynos_state->transfer = 0; /* Unspecified */
+		exynos_state->range = 0; /* Unspecified */
+		exynos_state->colormap = 0;
 	}
 }
 
@@ -157,6 +165,12 @@ exynos_drm_plane_duplicate_state(struct drm_plane *plane)
 		return NULL;
 
 	__drm_atomic_helper_plane_duplicate_state(plane, &copy->base);
+	copy->alpha = exynos_state->alpha;
+	copy->pixel_blend_mode = exynos_state->pixel_blend_mode;
+	copy->standard = exynos_state->standard;
+	copy->transfer = exynos_state->transfer;
+	copy->range = exynos_state->range;
+	copy->colormap = exynos_state->colormap;
 	return &copy->base;
 }
 
@@ -169,6 +183,82 @@ static void exynos_drm_plane_destroy_state(struct drm_plane *plane,
 	kfree(old_exynos_state);
 }
 
+static int exynos_drm_plane_atomic_get_property(
+					struct drm_plane *plane,
+					const struct drm_plane_state *state,
+					struct drm_property *property,
+					uint64_t *val)
+{
+	struct exynos_drm_plane *exynos_plane = to_exynos_plane(plane);
+	const struct exynos_drm_plane_state *exynos_state =
+		container_of(state, const struct exynos_drm_plane_state, base);
+
+	if (property == exynos_plane->alpha_prop) {
+		*val = exynos_state->alpha;
+		return 0;
+	}
+	if (property == exynos_plane->blend_prop) {
+		*val = exynos_state->pixel_blend_mode;
+		return 0;
+	}
+	if (property == exynos_plane->standard_prop) {
+		*val = exynos_state->standard;
+		return 0;
+	}
+	if (property == exynos_plane->transfer_prop) {
+		*val = exynos_state->transfer;
+		return 0;
+	}
+	if (property == exynos_plane->range_prop) {
+		*val = exynos_state->range;
+		return 0;
+	}
+	if (property == exynos_plane->colormap_prop) {
+		*val = exynos_state->colormap;
+		return 0;
+	}
+
+	return -EINVAL;
+}
+
+static int exynos_drm_plane_atomic_set_property(
+					struct drm_plane *plane,
+					struct drm_plane_state *state,
+					struct drm_property *property,
+					uint64_t val)
+{
+	struct exynos_drm_plane *exynos_plane = to_exynos_plane(plane);
+	struct exynos_drm_plane_state *exynos_state =
+		to_exynos_plane_state(state);
+
+	if (property == exynos_plane->alpha_prop) {
+		exynos_state->alpha = val;
+		return 0;
+	}
+	if (property == exynos_plane->blend_prop) {
+		exynos_state->pixel_blend_mode = val;
+		return 0;
+	}
+	if (property == exynos_plane->standard_prop) {
+		exynos_state->standard = val;
+		return 0;
+	}
+	if (property == exynos_plane->transfer_prop) {
+		exynos_state->transfer = val;
+		return 0;
+	}
+	if (property == exynos_plane->range_prop) {
+		exynos_state->range = val;
+		return 0;
+	}
+	if (property == exynos_plane->colormap_prop) {
+		exynos_state->colormap = val;
+		return 0;
+	}
+
+	return -EINVAL;
+}
+
 static struct drm_plane_funcs exynos_plane_funcs = {
 	.update_plane	= drm_atomic_helper_update_plane,
 	.disable_plane	= drm_atomic_helper_disable_plane,
@@ -177,6 +267,8 @@ static struct drm_plane_funcs exynos_plane_funcs = {
 	.reset		= exynos_drm_plane_reset,
 	.atomic_duplicate_state = exynos_drm_plane_duplicate_state,
 	.atomic_destroy_state = exynos_drm_plane_destroy_state,
+	.atomic_get_property = exynos_drm_plane_atomic_get_property,
+	.atomic_set_property = exynos_drm_plane_atomic_set_property,
 };
 
 static int
@@ -262,6 +354,234 @@ static const struct drm_plane_helper_funcs plane_helper_funcs = {
 	.atomic_disable = exynos_plane_atomic_disable,
 };
 
+struct exynos_drm_format_modifier_blob {
+	u32 version;
+	u32 flags;
+	u32 count_formats;
+	u32 formats_offset;
+	u32 count_modifiers;
+	u32 modifiers_offset;
+};
+
+struct exynos_drm_format_modifier {
+	u64 formats;
+	u32 offset;
+	u32 pad;
+	u64 modifier;
+};
+
+static void exynos_plane_attach_in_formats_property(
+					struct drm_device *dev,
+					struct drm_plane *plane,
+					const uint32_t *formats,
+					unsigned int num_formats)
+{
+	struct drm_property *prop;
+	struct drm_property_blob *blob;
+	struct exynos_drm_format_modifier_blob *hdr;
+	struct exynos_drm_format_modifier *mod;
+	u32 *blob_formats;
+	size_t hdr_size = sizeof(*hdr);
+	size_t fmts_size = sizeof(u32) * num_formats;
+	size_t mods_offset = ALIGN(hdr_size + fmts_size, 8);
+	size_t blob_size = mods_offset + sizeof(*mod);
+	void *data;
+	unsigned int i;
+
+	if (!num_formats || num_formats > 64)
+		return;
+
+	list_for_each_entry(prop, &dev->mode_config.property_list, head) {
+		if (!strcmp(prop->name, "IN_FORMATS"))
+			goto have_prop;
+	}
+	prop = drm_property_create(dev,
+				   DRM_MODE_PROP_IMMUTABLE | DRM_MODE_PROP_BLOB,
+				   "IN_FORMATS", 0);
+	if (!prop)
+		return;
+
+have_prop:
+	data = kzalloc(blob_size, GFP_KERNEL);
+	if (!data)
+		return;
+
+	hdr = data;
+	hdr->version = 1;
+	hdr->flags = 0;
+	hdr->count_formats = num_formats;
+	hdr->formats_offset = hdr_size;
+	hdr->count_modifiers = 1;
+	hdr->modifiers_offset = mods_offset;
+
+	blob_formats = (u32 *)((u8 *)data + hdr->formats_offset);
+	for (i = 0; i < num_formats; i++)
+		blob_formats[i] = formats[i];
+
+	mod = (struct exynos_drm_format_modifier *)((u8 *)data + hdr->modifiers_offset);
+	mod->formats = (num_formats == 64) ? ~0ULL : ((1ULL << num_formats) - 1);
+	mod->offset = 0;
+	mod->pad = 0;
+	mod->modifier = 0; /* DRM_FORMAT_MOD_LINEAR */
+
+	blob = drm_property_create_blob(dev, blob_size, data);
+	kfree(data);
+	if (IS_ERR(blob))
+		return;
+
+	drm_object_attach_property(&plane->base, prop, blob->base.id);
+}
+
+static const struct drm_prop_enum_list exynos_blend_mode_enum_list[] = {
+	{ 0, "None" },
+	{ 1, "Pre-multiplied" },
+	{ 2, "Coverage" },
+};
+
+static const struct drm_prop_enum_list exynos_standard_enum_list[] = {
+	{ 0, "Unspecified" },
+	{ 1, "BT709" },
+	{ 2, "BT601_625" },
+	{ 3, "BT601_625_UNADJUSTED" },
+	{ 4, "BT601_525" },
+	{ 5, "BT601_525_UNADJUSTED" },
+	{ 6, "BT2020" },
+	{ 7, "BT2020_CONSTANT_LUMINANCE" },
+	{ 8, "DCI-P3" },
+	{ 9, "BT470M" },
+	{ 10, "FILM" },
+	{ 11, "Adobe RGB" },
+};
+
+static const struct drm_prop_enum_list exynos_transfer_enum_list[] = {
+	{ 0, "Unspecified" },
+	{ 1, "Linear" },
+	{ 2, "sRGB" },
+	{ 3, "SMPTE 170M" },
+	{ 4, "Gamma 2.2" },
+	{ 5, "Gamma 2.6" },
+	{ 6, "Gamma 2.8" },
+	{ 7, "ST2084" },
+	{ 8, "HLG" },
+};
+
+static const struct drm_prop_enum_list exynos_range_enum_list[] = {
+	{ 0, "Unspecified" },
+	{ 1, "Full" },
+	{ 2, "Limited" },
+	{ 3, "Extended" },
+};
+
+static void exynos_plane_attach_blend_properties(
+					struct drm_device *dev,
+					struct exynos_drm_plane *exynos_plane)
+{
+	struct drm_property *prop;
+
+	list_for_each_entry(prop, &dev->mode_config.property_list, head) {
+		if (!strcmp(prop->name, "alpha")) {
+			exynos_plane->alpha_prop = prop;
+			break;
+		}
+	}
+	if (!exynos_plane->alpha_prop)
+		exynos_plane->alpha_prop = drm_property_create_range(
+						dev, 0, "alpha", 0, 0xffff);
+	if (exynos_plane->alpha_prop)
+		drm_object_attach_property(&exynos_plane->base.base,
+					   exynos_plane->alpha_prop, 0xffff);
+
+	list_for_each_entry(prop, &dev->mode_config.property_list, head) {
+		if (!strcmp(prop->name, "pixel blend mode")) {
+			exynos_plane->blend_prop = prop;
+			break;
+		}
+	}
+	if (!exynos_plane->blend_prop)
+		exynos_plane->blend_prop = drm_property_create_enum(
+						dev, 0, "pixel blend mode",
+						exynos_blend_mode_enum_list,
+						ARRAY_SIZE(exynos_blend_mode_enum_list));
+	if (exynos_plane->blend_prop)
+		drm_object_attach_property(&exynos_plane->base.base,
+					   exynos_plane->blend_prop, 1);
+
+	list_for_each_entry(prop, &dev->mode_config.property_list, head) {
+		if (!strcmp(prop->name, "standard")) {
+			exynos_plane->standard_prop = prop;
+			break;
+		}
+	}
+	if (!exynos_plane->standard_prop)
+		exynos_plane->standard_prop = drm_property_create_enum(
+						dev, 0, "standard",
+						exynos_standard_enum_list,
+						ARRAY_SIZE(exynos_standard_enum_list));
+	if (exynos_plane->standard_prop)
+		drm_object_attach_property(&exynos_plane->base.base,
+					   exynos_plane->standard_prop, 0);
+
+	list_for_each_entry(prop, &dev->mode_config.property_list, head) {
+		if (!strcmp(prop->name, "transfer")) {
+			exynos_plane->transfer_prop = prop;
+			break;
+		}
+	}
+	if (!exynos_plane->transfer_prop)
+		exynos_plane->transfer_prop = drm_property_create_enum(
+						dev, 0, "transfer",
+						exynos_transfer_enum_list,
+						ARRAY_SIZE(exynos_transfer_enum_list));
+	if (exynos_plane->transfer_prop)
+		drm_object_attach_property(&exynos_plane->base.base,
+					   exynos_plane->transfer_prop, 0);
+
+	list_for_each_entry(prop, &dev->mode_config.property_list, head) {
+		if (!strcmp(prop->name, "range")) {
+			exynos_plane->range_prop = prop;
+			break;
+		}
+	}
+	if (!exynos_plane->range_prop)
+		exynos_plane->range_prop = drm_property_create_enum(
+						dev, 0, "range",
+						exynos_range_enum_list,
+						ARRAY_SIZE(exynos_range_enum_list));
+	if (exynos_plane->range_prop)
+		drm_object_attach_property(&exynos_plane->base.base,
+					   exynos_plane->range_prop, 0);
+
+	list_for_each_entry(prop, &dev->mode_config.property_list, head) {
+		if (!strcmp(prop->name, "colormap")) {
+			exynos_plane->colormap_prop = prop;
+			break;
+		}
+	}
+	if (!exynos_plane->colormap_prop)
+		exynos_plane->colormap_prop = drm_property_create_range(
+						dev, 0, "colormap", 0, UINT_MAX);
+	if (exynos_plane->colormap_prop)
+		drm_object_attach_property(&exynos_plane->base.base,
+					   exynos_plane->colormap_prop, 0);
+}
+
+static void exynos_plane_attach_rotation_property(struct drm_device *dev,
+						  struct drm_plane *plane)
+{
+	unsigned int flags = DRM_ROTATE_0 | DRM_ROTATE_90 |
+			     DRM_ROTATE_180 | DRM_ROTATE_270 |
+			     DRM_REFLECT_X | DRM_REFLECT_Y;
+
+	if (!dev->mode_config.rotation_property)
+		dev->mode_config.rotation_property =
+			drm_mode_create_rotation_property(dev, flags);
+
+	if (dev->mode_config.rotation_property)
+		drm_object_attach_property(&plane->base,
+					   dev->mode_config.rotation_property,
+					   DRM_ROTATE_0);
+}
+
 static void exynos_plane_attach_zpos_property(struct drm_plane *plane,
 					      bool immutable)
 {
@@ -297,6 +617,11 @@ int exynos_plane_init(struct drm_device *dev,
 
 	exynos_plane_attach_zpos_property(&exynos_plane->base,
 			   !(config->capabilities & EXYNOS_DRM_PLANE_CAP_ZPOS));
+	exynos_plane_attach_rotation_property(dev, &exynos_plane->base);
+	exynos_plane_attach_blend_properties(dev, exynos_plane);
+	exynos_plane_attach_in_formats_property(dev, &exynos_plane->base,
+						config->pixel_formats,
+						config->num_pixel_formats);
 
 	return 0;
 }

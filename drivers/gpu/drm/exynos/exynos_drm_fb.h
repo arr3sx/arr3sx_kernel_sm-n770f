@@ -23,6 +23,12 @@ exynos_drm_framebuffer_init(struct drm_device *dev,
 			    int count);
 
 dma_addr_t exynos_drm_fb_dma_addr(struct drm_framebuffer *fb, int index);
+struct exynos_drm_gem *exynos_drm_fb_gem(struct drm_framebuffer *fb, int index);
+bool exynos_drm_fb_is_colormap(struct drm_framebuffer *fb);
+u32 exynos_drm_fb_colormap(struct drm_framebuffer *fb);
+bool exynos_drm_fb_is_protected(struct drm_framebuffer *fb);
+bool exynos_drm_fb_is_afbc(struct drm_framebuffer *fb);
+u8 exynos_drm_fb_comp_src(struct drm_framebuffer *fb);
 
 void exynos_drm_mode_config_init(struct drm_device *dev);
 

@@ -27,6 +27,13 @@
 
 #include "drm_crtc_internal.h"
 
+#ifndef DRM_FORMAT_MOD_SAMSUNG_COLORMAP
+#define DRM_FORMAT_MOD_SAMSUNG_COLORMAP 0x0400000000000004ULL
+#endif
+#ifndef DRM_FORMAT_MOD_PROTECTION
+#define DRM_FORMAT_MOD_PROTECTION 0x0008000000000000ULL
+#endif
+
 /**
  * DOC: overview
  *
@@ -232,7 +239,10 @@ static int framebuffer_check(const struct drm_mode_fb_cmd2 *r)
 		unsigned int height = r->height / (i != 0 ? vsub : 1);
 		unsigned int cpp = drm_format_plane_cpp(r->pixel_format, i);
 
-		if (!r->handles[i]) {
+		if (!r->handles[i] &&
+		    !((r->flags & DRM_MODE_FB_MODIFIERS) &&
+		      (r->modifier[0] & ~DRM_FORMAT_MOD_PROTECTION) ==
+		      DRM_FORMAT_MOD_SAMSUNG_COLORMAP)) {
 			DRM_DEBUG_KMS("no buffer object handle for plane %d\n", i);
 			return -EINVAL;
 		}

@@ -19,7 +19,7 @@
 #include <linux/module.h>
 
 #define MAX_CRTC	3
-#define MAX_PLANE	5
+#define MAX_PLANE	6
 #define MAX_FB_BUFFER	4
 
 #define DEFAULT_WIN	0
@@ -64,6 +64,12 @@ struct exynos_drm_plane_state {
 	struct exynos_drm_rect src;
 	unsigned int h_ratio;
 	unsigned int v_ratio;
+	u16 alpha;
+	u16 pixel_blend_mode;
+	u32 standard;
+	u32 transfer;
+	u32 range;
+	u32 colormap;
 };
 
 static inline struct exynos_drm_plane_state *
@@ -86,6 +92,12 @@ struct exynos_drm_plane {
 	struct drm_plane base;
 	const struct exynos_drm_plane_config *config;
 	unsigned int index;
+	struct drm_property *alpha_prop;
+	struct drm_property *blend_prop;
+	struct drm_property *standard_prop;
+	struct drm_property *transfer_prop;
+	struct drm_property *range_prop;
+	struct drm_property *colormap_prop;
 };
 
 #define EXYNOS_DRM_PLANE_CAP_DOUBLE	(1 << 0)
@@ -174,6 +186,8 @@ struct exynos_drm_crtc {
 	const struct exynos_drm_crtc_ops	*ops;
 	void				*ctx;
 	struct exynos_drm_clk		*pipe_clk;
+	struct drm_property		*color_mode_prop;
+	u32				color_mode;
 };
 
 static inline void exynos_drm_pipe_clk_enable(struct exynos_drm_crtc *crtc,
@@ -307,8 +321,10 @@ int exynos_atomic_check(struct drm_device *dev, struct drm_atomic_state *state);
 extern struct platform_driver fimd_driver;
 extern struct platform_driver exynos5433_decon_driver;
 extern struct platform_driver decon_driver;
+extern struct platform_driver exynos9810_decon_driver;
 extern struct platform_driver dp_driver;
 extern struct platform_driver dsi_driver;
+extern struct platform_driver exynos9810_dsi_driver;
 extern struct platform_driver mixer_driver;
 extern struct platform_driver hdmi_driver;
 extern struct platform_driver vidi_driver;

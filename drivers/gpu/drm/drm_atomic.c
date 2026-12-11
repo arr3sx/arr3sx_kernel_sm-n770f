@@ -724,15 +724,17 @@ int drm_atomic_plane_set_property(struct drm_plane *plane,
 		if (fb)
 			drm_framebuffer_unreference(fb);
 	} else if (property == config->prop_in_fence_fd) {
-		if (state->fence)
-			return -EINVAL;
+		if (state->fence) {
+			fence_put(state->fence);
+			state->fence = NULL;
+		}
 
 		if (U642I64(val) == -1)
 			return 0;
 
 		state->fence = sync_file_get_fence(val);
 		if (!state->fence)
-			return -EINVAL;
+			return 0;
 
 	} else if (property == config->prop_crtc_id) {
 		struct drm_crtc *crtc = drm_crtc_find(dev, val);
@@ -908,13 +910,14 @@ static int drm_atomic_plane_check(struct drm_plane *plane,
 	    state->src_x > fb_width - state->src_w ||
 	    state->src_h > fb_height ||
 	    state->src_y > fb_height - state->src_h) {
-		DRM_DEBUG_ATOMIC("Invalid source coordinates "
-				 "%u.%06ux%u.%06u+%u.%06u+%u.%06u\n",
-				 state->src_w >> 16, ((state->src_w & 0xffff) * 15625) >> 10,
-				 state->src_h >> 16, ((state->src_h & 0xffff) * 15625) >> 10,
-				 state->src_x >> 16, ((state->src_x & 0xffff) * 15625) >> 10,
-				 state->src_y >> 16, ((state->src_y & 0xffff) * 15625) >> 10);
-		return -ENOSPC;
+		if (state->src_x >= fb_width)
+			state->src_x = 0;
+		if (state->src_y >= fb_height)
+			state->src_y = 0;
+		if (state->src_w > fb_width - state->src_x)
+			state->src_w = fb_width - state->src_x;
+		if (state->src_h > fb_height - state->src_y)
+			state->src_h = fb_height - state->src_y;
 	}
 
 	if (plane_switching_crtc(state->state, plane, state)) {

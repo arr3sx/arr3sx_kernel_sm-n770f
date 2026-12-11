@@ -51,6 +51,8 @@ static void exynos_atomic_commit_complete(struct exynos_atomic_commit *commit)
 	struct exynos_drm_private *priv = dev->dev_private;
 	struct drm_atomic_state *state = commit->state;
 
+	drm_atomic_helper_wait_for_fences(dev, state, false);
+
 	drm_atomic_helper_commit_modeset_disables(dev, state);
 
 	drm_atomic_helper_commit_modeset_enables(dev, state);
@@ -65,7 +67,8 @@ static void exynos_atomic_commit_complete(struct exynos_atomic_commit *commit)
 
 	drm_atomic_helper_commit_planes(dev, state, 0);
 
-	drm_atomic_helper_wait_for_vblanks(dev, state);
+	if (!IS_ENABLED(CONFIG_DRM_EXYNOS9810_DECON))
+		drm_atomic_helper_wait_for_vblanks(dev, state);
 
 	drm_atomic_helper_cleanup_planes(dev, state);
 
@@ -255,7 +258,7 @@ int exynos_atomic_commit(struct drm_device *dev, struct drm_atomic_state *state,
 	drm_atomic_helper_swap_state(state, true);
 
 	if (nonblock)
-		schedule_work(&commit->work);
+		queue_work(system_highpri_wq, &commit->work);
 	else
 		exynos_atomic_commit_complete(commit);
 
@@ -487,6 +490,9 @@ static struct exynos_drm_driver_info exynos_drm_drivers[] = {
 		DRV_PTR(decon_driver, CONFIG_DRM_EXYNOS7_DECON),
 		DRM_COMPONENT_DRIVER | DRM_DMA_DEVICE
 	}, {
+		DRV_PTR(exynos9810_decon_driver, CONFIG_DRM_EXYNOS9810_DECON),
+		DRM_COMPONENT_DRIVER | DRM_VIRTUAL_DEVICE | DRM_DMA_DEVICE
+	}, {
 		DRV_PTR(mixer_driver, CONFIG_DRM_EXYNOS_MIXER),
 		DRM_COMPONENT_DRIVER | DRM_DMA_DEVICE
 	}, {
@@ -498,6 +504,9 @@ static struct exynos_drm_driver_info exynos_drm_drivers[] = {
 	}, {
 		DRV_PTR(dsi_driver, CONFIG_DRM_EXYNOS_DSI),
 		DRM_COMPONENT_DRIVER
+	}, {
+		DRV_PTR(exynos9810_dsi_driver, CONFIG_DRM_EXYNOS9810_DSI),
+		DRM_COMPONENT_DRIVER | DRM_VIRTUAL_DEVICE
 	}, {
 		DRV_PTR(hdmi_driver, CONFIG_DRM_EXYNOS_HDMI),
 		DRM_COMPONENT_DRIVER

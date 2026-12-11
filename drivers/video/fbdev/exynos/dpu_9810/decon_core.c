@@ -33,6 +33,10 @@
 #include <linux/debugfs.h>
 #include <linux/pinctrl/consumer.h>
 #include <video/mipi_display.h>
+#include <video/exynos9810_drm_bridge.h>
+struct drm_plane;
+#include <drm/drm_blend.h>
+#include <drm/drm_fourcc.h>
 #include <media/v4l2-subdev.h>
 #include <soc/samsung/cal-if.h>
 #include <dt-bindings/clock/exynos9810.h>
@@ -1431,19 +1435,32 @@ static int decon_import_buffer(struct decon_device *decon, int idx,
 
 	for (i = 0; i < regs->plane_cnt[idx]; ++i) {
 		dma_buf_data = &regs->dma_buf_data[idx][i];
-		buf = dma_buf_get(config->fd_idma[i]);
-		if (IS_ERR_OR_NULL(buf)) {
-			decon_err("failed to get dma_buf:%ld\n", PTR_ERR(buf));
-			ret = PTR_ERR(buf);
-			goto fail;
-		}
+		if (decon->drm_dmabufs && decon->drm_dmabufs[idx][i] && i < 3) {
+			buf = decon->drm_dmabufs[idx][i];
+			get_dma_buf(buf);
+			handle = ion_import_dma_buf(decon->ion_client, buf);
+			if (IS_ERR(handle)) {
+				decon_err("failed to import drm dmabuf:%ld\n",
+						PTR_ERR(handle));
+				dma_buf_put(buf);
+				ret = PTR_ERR(handle);
+				goto fail;
+			}
+		} else {
+			buf = dma_buf_get(config->fd_idma[i]);
+			if (IS_ERR_OR_NULL(buf)) {
+				decon_err("failed to get dma_buf:%ld\n", PTR_ERR(buf));
+				ret = PTR_ERR(buf);
+				goto fail;
+			}
 
-		handle = ion_import_dma_buf_fd(decon->ion_client,
-				config->fd_idma[i]);
-		if (IS_ERR(handle)) {
-			decon_err("failed to import fd:%d\n", config->fd_idma[i]);
-			ret = PTR_ERR(handle);
-			goto fail;
+			handle = ion_import_dma_buf_fd(decon->ion_client,
+					config->fd_idma[i]);
+			if (IS_ERR(handle)) {
+				decon_err("failed to import fd:%d\n", config->fd_idma[i]);
+				ret = PTR_ERR(handle);
+				goto fail;
+			}
 		}
 
 		if (decon->dt.out_type == DECON_OUT_DP) {
@@ -4324,6 +4341,545 @@ static struct platform_driver decon_driver __refdata = {
 		.suppress_bind_attrs = true,
 	}
 };
+
+static enum decon_pixel_format exynos9810_drm_to_decon_fmt(u32 drm_format,
+							    u8 num_planes)
+{
+	switch (drm_format) {
+	case DRM_FORMAT_ABGR8888:
+		return DECON_PIXEL_FORMAT_RGBA_8888;
+	case DRM_FORMAT_XBGR8888:
+		return DECON_PIXEL_FORMAT_RGBX_8888;
+	case DRM_FORMAT_ARGB8888:
+		return DECON_PIXEL_FORMAT_BGRA_8888;
+	case DRM_FORMAT_XRGB8888:
+		return DECON_PIXEL_FORMAT_BGRX_8888;
+	case DRM_FORMAT_BGRA8888:
+		return DECON_PIXEL_FORMAT_ARGB_8888;
+	case DRM_FORMAT_BGRX8888:
+		return DECON_PIXEL_FORMAT_XRGB_8888;
+	case DRM_FORMAT_RGBA8888:
+		return DECON_PIXEL_FORMAT_ABGR_8888;
+	case DRM_FORMAT_RGBX8888:
+		return DECON_PIXEL_FORMAT_XBGR_8888;
+	case DRM_FORMAT_ABGR2101010:
+		return DECON_PIXEL_FORMAT_RGBA_1010102;
+	case DRM_FORMAT_ARGB2101010:
+		return DECON_PIXEL_FORMAT_BGRA_1010102;
+	case DRM_FORMAT_RGBA1010102:
+		return DECON_PIXEL_FORMAT_ABGR_2101010;
+	case DRM_FORMAT_BGRA1010102:
+		return DECON_PIXEL_FORMAT_ARGB_2101010;
+	case DRM_FORMAT_RGB565:
+		return DECON_PIXEL_FORMAT_RGB_565;
+	case DRM_FORMAT_NV12:
+		return (num_planes >= 2) ?
+			DECON_PIXEL_FORMAT_NV12M : DECON_PIXEL_FORMAT_NV12;
+	case DRM_FORMAT_NV21:
+		return (num_planes >= 2) ?
+			DECON_PIXEL_FORMAT_NV21M : DECON_PIXEL_FORMAT_NV21;
+	case DRM_FORMAT_YUV420:
+		return DECON_PIXEL_FORMAT_YUV420M;
+	case DRM_FORMAT_YVU420:
+		return DECON_PIXEL_FORMAT_YVU420M;
+	default:
+		return DECON_PIXEL_FORMAT_RGBA_8888;
+	}
+}
+
+static enum dpp_rotate exynos9810_drm_to_dpp_rot(u8 rot)
+{
+	u8 angle = rot & DRM_ROTATE_MASK;
+	bool xflip = !!(rot & DRM_REFLECT_X);
+	bool yflip = !!(rot & DRM_REFLECT_Y);
+
+	if (angle == DRM_ROTATE_90) {
+		if (xflip && !yflip)
+			return DPP_ROT_90_XFLIP;
+		if (yflip && !xflip)
+			return DPP_ROT_90_YFLIP;
+		if (xflip && yflip)
+			return DPP_ROT_270;
+		return DPP_ROT_90;
+	}
+	if (angle == DRM_ROTATE_270) {
+		if (xflip && !yflip)
+			return DPP_ROT_90_YFLIP;
+		if (yflip && !xflip)
+			return DPP_ROT_90_XFLIP;
+		if (xflip && yflip)
+			return DPP_ROT_90;
+		return DPP_ROT_270;
+	}
+	if (angle == DRM_ROTATE_180) {
+		if (xflip && !yflip)
+			return DPP_ROT_YFLIP;
+		if (yflip && !xflip)
+			return DPP_ROT_XFLIP;
+		if (xflip && yflip)
+			return DPP_ROT_NORMAL;
+		return DPP_ROT_180;
+	}
+	if (xflip && yflip)
+		return DPP_ROT_180;
+	if (xflip)
+		return DPP_ROT_XFLIP;
+	if (yflip)
+		return DPP_ROT_YFLIP;
+	return DPP_ROT_NORMAL;
+}
+
+static DEFINE_SPINLOCK(drm_vblank_cb_lock);
+static void (*drm_vblank_cb)(void *);
+static void *drm_vblank_cb_data;
+
+static DEFINE_SPINLOCK(drm_frame_done_cb_lock);
+static void (*drm_frame_done_cb)(void *);
+static void *drm_frame_done_cb_data;
+
+void exynos9810_dpu_register_vblank_cb(void (*cb)(void *), void *data)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&drm_vblank_cb_lock, flags);
+	drm_vblank_cb = cb;
+	drm_vblank_cb_data = data;
+	spin_unlock_irqrestore(&drm_vblank_cb_lock, flags);
+}
+EXPORT_SYMBOL_GPL(exynos9810_dpu_register_vblank_cb);
+
+void exynos9810_dpu_notify_drm_vblank(void)
+{
+	unsigned long flags;
+	void (*cb)(void *);
+	void *data;
+
+	spin_lock_irqsave(&drm_vblank_cb_lock, flags);
+	cb = drm_vblank_cb;
+	data = drm_vblank_cb_data;
+	spin_unlock_irqrestore(&drm_vblank_cb_lock, flags);
+
+	if (cb)
+		cb(data);
+}
+EXPORT_SYMBOL_GPL(exynos9810_dpu_notify_drm_vblank);
+
+void exynos9810_dpu_register_frame_done_cb(void (*cb)(void *), void *data)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&drm_frame_done_cb_lock, flags);
+	drm_frame_done_cb = cb;
+	drm_frame_done_cb_data = data;
+	spin_unlock_irqrestore(&drm_frame_done_cb_lock, flags);
+}
+EXPORT_SYMBOL_GPL(exynos9810_dpu_register_frame_done_cb);
+
+void exynos9810_dpu_notify_drm_frame_done(void)
+{
+	unsigned long flags;
+	void (*cb)(void *);
+	void *data;
+
+	spin_lock_irqsave(&drm_frame_done_cb_lock, flags);
+	cb = drm_frame_done_cb;
+	data = drm_frame_done_cb_data;
+	spin_unlock_irqrestore(&drm_frame_done_cb_lock, flags);
+
+	if (cb)
+		cb(data);
+}
+EXPORT_SYMBOL_GPL(exynos9810_dpu_notify_drm_frame_done);
+
+int exynos9810_dpu_power_set(bool on)
+{
+	struct decon_device *decon = decon_drvdata[0];
+	struct fb_event event;
+	int blank = on ? FB_BLANK_UNBLANK : FB_BLANK_POWERDOWN;
+	int ret;
+
+	if (!decon)
+		return -ENODEV;
+
+	if ((on && decon->state == DECON_STATE_ON) ||
+	    (!on && IS_DECON_OFF_STATE(decon))) {
+#if defined(CONFIG_EXYNOS_COMMON_PANEL) || defined(CONFIG_EXYNOS_MASS_PANEL)
+		if (on)
+			atomic_set(&decon->bypass, 0);
+#endif
+		return 0;
+	}
+
+	decon_hiber_block_exit(decon);
+
+	event.info = (decon->win[decon->dt.dft_win]) ?
+		decon->win[decon->dt.dft_win]->fbinfo : NULL;
+	event.data = &blank;
+
+	if (event.info)
+		fb_notifier_call_chain(FB_EARLY_EVENT_BLANK, &event);
+
+	if (on) {
+#if defined(CONFIG_EXYNOS_COMMON_PANEL) || defined(CONFIG_EXYNOS_MASS_PANEL)
+		atomic_set(&decon->bypass, 0);
+#endif
+		ret = decon_enable(decon);
+	} else {
+		ret = decon_disable(decon);
+	}
+
+	if (!ret && event.info)
+		fb_notifier_call_chain(FB_EVENT_BLANK, &event);
+
+	decon_hiber_trig_reset(decon);
+	decon_hiber_unblock(decon);
+
+	return ret;
+}
+EXPORT_SYMBOL_GPL(exynos9810_dpu_power_set);
+
+static bool exynos9810_win_is_scaled(const struct decon_win_config *cfg)
+{
+	u32 sw = (cfg->dpp_parm.rot > DPP_ROT_180) ? cfg->src.h : cfg->src.w;
+	u32 sh = (cfg->dpp_parm.rot > DPP_ROT_180) ? cfg->src.w : cfg->src.h;
+
+	return sw != cfg->dst.w || sh != cfg->dst.h;
+}
+
+int exynos9810_dpu_commit_drm(const struct exynos9810_drm_win_cfg *wins, int count)
+{
+	struct decon_device *decon = decon_drvdata[0];
+	struct decon_win_config_data win_data;
+	struct dma_buf *dmabufs[MAX_DECON_WIN][3];
+	struct decon_reg_data *regs;
+	int num_of_window = 0;
+	u32 used_idma = 0;
+	int i, j, p, ret = 0;
+	int n = min(count, MAX_DECON_WIN);
+
+	if (!decon || !decon->lcd_info)
+		return -ENODEV;
+
+	decon_hiber_block_exit(decon);
+
+	if (atomic_read(&decon->up.remaining_frame) > 3)
+		kthread_flush_work(&decon->up.work);
+
+	mutex_lock(&decon->lock);
+
+	if (IS_DECON_OFF_STATE(decon) ||
+#if defined(CONFIG_EXYNOS_COMMON_PANEL) || defined(CONFIG_EXYNOS_MASS_PANEL)
+	    decon_is_bypass(decon) ||
+#endif
+	    decon->state == DECON_STATE_TUI) {
+#if defined(CONFIG_EXYNOS_COMMON_PANEL) || defined(CONFIG_EXYNOS_MASS_PANEL)
+		pr_warn_ratelimited("exynos9810_dpu_commit_drm: skipped (state=%d bypass=%d)\n",
+				    decon->state, decon_is_bypass(decon));
+#else
+		pr_warn_ratelimited("exynos9810_dpu_commit_drm: skipped (state=%d)\n",
+				    decon->state);
+#endif
+		mutex_unlock(&decon->lock);
+		return 0;
+	}
+
+	memset(&win_data, 0, sizeof(win_data));
+	memset(dmabufs, 0, sizeof(dmabufs));
+
+	for (i = 0; i < MAX_DECON_WIN; i++) {
+		win_data.config[i].state = DECON_WIN_STATE_DISABLED;
+		win_data.config[i].idma_type = MAX_DECON_DMA_TYPE;
+		win_data.config[i].fd_idma[0] = -1;
+		win_data.config[i].fd_idma[1] = -1;
+		win_data.config[i].fd_idma[2] = -1;
+		win_data.config[i].acq_fence = -1;
+		win_data.config[i].rel_fence = -1;
+	}
+
+	for (i = 0; i < n; i++) {
+		struct decon_win_config *cfg = &win_data.config[i];
+		int dst_x = wins[i].dst_x;
+		int dst_y = wins[i].dst_y;
+		u32 dst_w = wins[i].dst_w;
+		u32 dst_h = wins[i].dst_h;
+		u32 src_w = wins[i].src_w;
+		u32 src_h = wins[i].src_h;
+		u32 xres = decon->lcd_info->xres;
+		u32 yres = decon->lcd_info->yres;
+
+		if (!wins[i].enabled || (!wins[i].is_colormap && !wins[i].dmabufs[0]))
+			continue;
+
+		if (dst_x < 0) {
+			if ((u32)(-dst_x) >= dst_w)
+				continue;
+			dst_w += dst_x;
+			dst_x = 0;
+		}
+		if (dst_y < 0) {
+			if ((u32)(-dst_y) >= dst_h)
+				continue;
+			dst_h += dst_y;
+			dst_y = 0;
+		}
+		if ((u32)dst_x >= xres || (u32)dst_y >= yres)
+			continue;
+		if ((u32)dst_x + dst_w > xres)
+			dst_w = xres - dst_x;
+		if ((u32)dst_y + dst_h > yres)
+			dst_h = yres - dst_y;
+
+		if (wins[i].is_colormap) {
+			if (dst_w == 0 || dst_h == 0)
+				continue;
+			cfg->state = DECON_WIN_STATE_COLOR;
+			cfg->color = wins[i].colormap;
+			cfg->format = DECON_PIXEL_FORMAT_BGRA_8888;
+			cfg->protection = wins[i].is_protected;
+			cfg->plane_alpha = wins[i].plane_alpha;
+			cfg->blending = (wins[i].blending < DECON_BLENDING_MAX) ?
+				wins[i].blending : DECON_BLENDING_PREMULT;
+			cfg->dst.x = dst_x;
+			cfg->dst.y = dst_y;
+			cfg->dst.w = dst_w;
+			cfg->dst.h = dst_h;
+			cfg->dst.f_w = xres;
+			cfg->dst.f_h = yres;
+			num_of_window++;
+			continue;
+		}
+
+		{
+			enum decon_pixel_format fmt = exynos9810_drm_to_decon_fmt(
+				wins[i].drm_format, wins[i].num_planes);
+			enum dpp_rotate rot = exynos9810_drm_to_dpp_rot(wins[i].rotation);
+			bool is_yuv = (fmt >= DECON_PIXEL_FORMAT_NV16);
+			u32 min_sz = is_yuv ? 32U : 16U;
+			u32 src_f_w = min_t(u32, wins[i].src_f_w, 4096U);
+			u32 src_f_h = min_t(u32, wins[i].src_f_h, 4096U);
+			u32 src_x = wins[i].src_x;
+			u32 src_y = wins[i].src_y;
+			u32 eff_dst_w, eff_dst_h, min_src_w, min_src_h, max_src_w, max_src_h;
+
+			if (src_x >= src_f_w || src_y >= src_f_h)
+				continue;
+			if (src_x + src_w > src_f_w)
+				src_w = src_f_w - src_x;
+			if (src_y + src_h > src_f_h)
+				src_h = src_f_h - src_y;
+
+			if (is_yuv) {
+				src_x &= ~1U;
+				src_y &= ~1U;
+				src_w &= ~1U;
+				src_h &= ~1U;
+				src_f_w &= ~1U;
+				src_f_h &= ~1U;
+				if (src_x >= src_f_w || src_y >= src_f_h)
+					continue;
+				if (src_x + src_w > src_f_w)
+					src_w = (src_f_w - src_x) & ~1U;
+				if (src_y + src_h > src_f_h)
+					src_h = (src_f_h - src_y) & ~1U;
+			}
+
+			if (rot > DPP_ROT_180 && src_h > 2160U)
+				src_h = is_yuv ? (2160U & ~1U) : 2160U;
+
+			if (dst_w < 16U || dst_h < 16U ||
+			    src_w < min_sz || src_h < min_sz)
+				continue;
+
+			eff_dst_w = (rot > DPP_ROT_180) ? dst_h : dst_w;
+			eff_dst_h = (rot > DPP_ROT_180) ? dst_w : dst_h;
+			min_src_w = max_t(u32, min_sz, (eff_dst_w + 7U) / 8U);
+			min_src_h = max_t(u32, min_sz, (eff_dst_h + 7U) / 8U);
+			max_src_w = eff_dst_w * 2U;
+			max_src_h = eff_dst_h * 2U;
+			if (is_yuv) {
+				min_src_w = ALIGN(min_src_w, 2U);
+				min_src_h = ALIGN(min_src_h, 2U);
+			}
+
+			if (src_w > max_src_w)
+				src_w = min_t(u32, src_f_w - src_x, max_src_w);
+			if (src_h > max_src_h)
+				src_h = min_t(u32, src_f_h - src_y, max_src_h);
+			if (is_yuv) {
+				src_w &= ~1U;
+				src_h &= ~1U;
+			}
+			if (src_w < min_src_w || src_h < min_src_h ||
+			    src_w > max_src_w || src_h > max_src_h)
+				continue;
+
+			cfg->state = DECON_WIN_STATE_BUFFER;
+			cfg->format = fmt;
+			cfg->protection = wins[i].is_protected;
+			cfg->compression = wins[i].is_afbc && !rot && !is_yuv;
+			cfg->dpp_parm.comp_src = cfg->compression ?
+				wins[i].comp_src : 0;
+			cfg->plane_alpha = wins[i].plane_alpha;
+			cfg->blending = (wins[i].blending < DECON_BLENDING_MAX) ?
+				wins[i].blending : DECON_BLENDING_PREMULT;
+			cfg->dpp_parm.rot = rot;
+			cfg->src.x = src_x;
+			cfg->src.y = src_y;
+			cfg->src.w = src_w;
+			cfg->src.h = src_h;
+			cfg->src.f_w = src_f_w;
+			cfg->src.f_h = src_f_h;
+			cfg->dst.x = dst_x;
+			cfg->dst.y = dst_y;
+			cfg->dst.w = dst_w;
+			cfg->dst.h = dst_h;
+			cfg->dst.f_w = xres;
+			cfg->dst.f_h = yres;
+			for (p = 0; p < 3; p++)
+				dmabufs[i][p] = wins[i].dmabufs[p];
+			num_of_window++;
+		}
+	}
+
+	/* Pass 1: rotation > DPP_ROT_180 (90/270) requires IDMA_VGF1 */
+	for (i = 0; i < n; i++) {
+		struct decon_win_config *cfg = &win_data.config[i];
+
+		if (cfg->state != DECON_WIN_STATE_BUFFER)
+			continue;
+		if (cfg->dpp_parm.rot <= DPP_ROT_180)
+			continue;
+		if (!(used_idma & BIT(IDMA_VGF1))) {
+			cfg->idma_type = IDMA_VGF1;
+			used_idma |= BIT(IDMA_VGF1);
+		} else {
+			cfg->dpp_parm.rot = DPP_ROT_NORMAL;
+		}
+	}
+
+	/* Pass 2: scaled or AFBC layers require IDMA_VGF0 or IDMA_VGF1 */
+	for (i = 0; i < n; i++) {
+		struct decon_win_config *cfg = &win_data.config[i];
+
+		if (cfg->state != DECON_WIN_STATE_BUFFER ||
+		    cfg->idma_type != MAX_DECON_DMA_TYPE)
+			continue;
+		if (!cfg->compression && !exynos9810_win_is_scaled(cfg))
+			continue;
+
+		if (!(used_idma & BIT(IDMA_VGF0))) {
+			cfg->idma_type = IDMA_VGF0;
+			used_idma |= BIT(IDMA_VGF0);
+		} else if (!(used_idma & BIT(IDMA_VGF1))) {
+			cfg->idma_type = IDMA_VGF1;
+			used_idma |= BIT(IDMA_VGF1);
+		} else if (cfg->compression) {
+			cfg->state = DECON_WIN_STATE_DISABLED;
+			memset(dmabufs[i], 0, sizeof(dmabufs[i]));
+			num_of_window--;
+			continue;
+		} else {
+			u32 min_cw = (cfg->format >= DECON_PIXEL_FORMAT_NV16) ? 32U : 16U;
+			u32 cw = min(cfg->src.w, cfg->dst.w);
+			u32 ch = min(cfg->src.h, cfg->dst.h);
+
+			if (cfg->format >= DECON_PIXEL_FORMAT_NV16) {
+				cw &= ~1U;
+				ch &= ~1U;
+			}
+			if (cw < min_cw || ch < min_cw) {
+				cfg->state = DECON_WIN_STATE_DISABLED;
+				memset(dmabufs[i], 0, sizeof(dmabufs[i]));
+				num_of_window--;
+				continue;
+			}
+			cfg->src.w = cfg->dst.w = cw;
+			cfg->src.h = cfg->dst.h = ch;
+		}
+	}
+
+	/* Pass 3: YUV formats require IDMA_VG0, IDMA_VG1, IDMA_VGF0, or IDMA_VGF1 */
+	for (i = 0; i < n; i++) {
+		struct decon_win_config *cfg = &win_data.config[i];
+
+		if (cfg->state != DECON_WIN_STATE_BUFFER ||
+		    cfg->idma_type != MAX_DECON_DMA_TYPE)
+			continue;
+		if (cfg->format < DECON_PIXEL_FORMAT_NV16)
+			continue;
+
+		for (j = IDMA_VG0; j <= IDMA_VGF1; j++) {
+			if (!(used_idma & BIT(j))) {
+				cfg->idma_type = j;
+				used_idma |= BIT(j);
+				break;
+			}
+		}
+		if (cfg->idma_type == MAX_DECON_DMA_TYPE) {
+			cfg->state = DECON_WIN_STATE_DISABLED;
+			memset(dmabufs[i], 0, sizeof(dmabufs[i]));
+			num_of_window--;
+		}
+	}
+
+	/* Pass 4: remaining unscaled RGB layers */
+	for (i = 0; i < n; i++) {
+		struct decon_win_config *cfg = &win_data.config[i];
+
+		if (cfg->state != DECON_WIN_STATE_BUFFER ||
+		    cfg->idma_type != MAX_DECON_DMA_TYPE)
+			continue;
+
+		for (j = 0; j < MAX_DECON_DMA_TYPE; j++) {
+			if (!(used_idma & BIT(j))) {
+				cfg->idma_type = j;
+				used_idma |= BIT(j);
+				break;
+			}
+		}
+	}
+
+	regs = kzalloc(sizeof(*regs), GFP_KERNEL);
+	if (!regs) {
+		mutex_unlock(&decon->lock);
+		return -ENOMEM;
+	}
+
+	decon->timeline_max++;
+	dpu_prepare_win_update_config(decon, &win_data, regs);
+
+	decon->drm_dmabufs = dmabufs;
+	ret = decon_prepare_win_config(decon, &win_data, regs);
+	decon->drm_dmabufs = NULL;
+	if (ret) {
+		pr_warn_ratelimited("exynos9810_dpu_commit_drm: prepare_win_config failed (%d, wins=%d)\n",
+				    ret, num_of_window);
+		if (decon->lcd_info->mode == DECON_MIPI_COMMAND_MODE)
+			decon_signal_fence(decon);
+		for (i = 0; i < decon->dt.max_win; i++)
+			for (j = 0; j < regs->plane_cnt[i]; ++j)
+				decon_free_unused_buf(decon, regs, i, j);
+		kfree(regs);
+		mutex_unlock(&decon->lock);
+		return ret;
+	}
+
+	memcpy(&decon->win_up.prev_up_region, &regs->up_region,
+	       sizeof(struct decon_rect));
+
+	decon_hiber_block(decon);
+
+	mutex_lock(&decon->up.lock);
+	list_add_tail(&regs->list, &decon->up.list);
+	decon->update_regs_list_cnt++;
+	atomic_inc(&decon->up.remaining_frame);
+	mutex_unlock(&decon->up.lock);
+	kthread_queue_work(&decon->up.worker, &decon->up.work);
+
+	mutex_unlock(&decon->lock);
+	return 0;
+}
+EXPORT_SYMBOL_GPL(exynos9810_dpu_commit_drm);
 
 static int exynos_decon_register(void)
 {

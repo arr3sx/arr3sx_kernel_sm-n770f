@@ -28,6 +28,13 @@
 
 #define to_exynos_fb(x)	container_of(x, struct exynos_drm_fb, fb)
 
+#ifndef DRM_FORMAT_MOD_SAMSUNG_COLORMAP
+#define DRM_FORMAT_MOD_SAMSUNG_COLORMAP 0x0400000000000004ULL
+#endif
+#ifndef DRM_FORMAT_MOD_PROTECTION
+#define DRM_FORMAT_MOD_PROTECTION 0x0008000000000000ULL
+#endif
+
 /*
  * exynos specific framebuffer structure.
  *
@@ -38,6 +45,11 @@ struct exynos_drm_fb {
 	struct drm_framebuffer	fb;
 	struct exynos_drm_gem	*exynos_gem[MAX_FB_BUFFER];
 	dma_addr_t			dma_addr[MAX_FB_BUFFER];
+	bool				is_colormap;
+	u32				colormap;
+	bool				is_protected;
+	bool				is_afbc;
+	u8				comp_src;
 };
 
 static int check_fb_gem_memory_type(struct drm_device *drm_dev,
@@ -49,7 +61,7 @@ static int check_fb_gem_memory_type(struct drm_device *drm_dev,
 	 * if exynos drm driver supports iommu then framebuffer can use
 	 * all the buffer types.
 	 */
-	if (is_drm_iommu_supported(drm_dev))
+	if (is_drm_iommu_supported(drm_dev) || IS_ENABLED(CONFIG_DRM_EXYNOS9810_DECON))
 		return 0;
 
 	flags = exynos_gem->flags;
@@ -92,6 +104,9 @@ static int exynos_drm_fb_create_handle(struct drm_framebuffer *fb,
 					unsigned int *handle)
 {
 	struct exynos_drm_fb *exynos_fb = to_exynos_fb(fb);
+
+	if (!exynos_fb->exynos_gem[0])
+		return -EINVAL;
 
 	return drm_gem_handle_create(file_priv,
 				     &exynos_fb->exynos_gem[0]->base, handle);
@@ -151,6 +166,22 @@ exynos_user_fb_create(struct drm_device *dev, struct drm_file *file_priv,
 	int i;
 	int ret;
 
+	u64 modifier = (mode_cmd->flags & DRM_MODE_FB_MODIFIERS) ?
+			mode_cmd->modifier[0] : 0;
+	bool is_prot = !!(modifier & DRM_FORMAT_MOD_PROTECTION);
+
+	if ((mode_cmd->flags & DRM_MODE_FB_MODIFIERS) &&
+	    (modifier & ~DRM_FORMAT_MOD_PROTECTION) ==
+	    DRM_FORMAT_MOD_SAMSUNG_COLORMAP) {
+		fb = exynos_drm_framebuffer_init(dev, mode_cmd, NULL, 0);
+		if (IS_ERR(fb))
+			return fb;
+		to_exynos_fb(fb)->is_colormap = true;
+		to_exynos_fb(fb)->colormap = mode_cmd->handles[0];
+		to_exynos_fb(fb)->is_protected = is_prot;
+		return fb;
+	}
+
 	for (i = 0; i < drm_format_num_planes(mode_cmd->pixel_format); i++) {
 		obj = drm_gem_object_lookup(file_priv, mode_cmd->handles[i]);
 		if (!obj) {
@@ -166,6 +197,13 @@ exynos_user_fb_create(struct drm_device *dev, struct drm_file *file_priv,
 	if (IS_ERR(fb)) {
 		ret = PTR_ERR(fb);
 		goto err;
+	}
+
+	to_exynos_fb(fb)->is_protected = is_prot;
+	if ((modifier >> 56) == 0x08) {
+		to_exynos_fb(fb)->is_afbc = true;
+		to_exynos_fb(fb)->comp_src =
+			(((modifier >> 52) & 0x3) == 0x2) ? 1 : 2;
 	}
 
 	return fb;
@@ -187,6 +225,56 @@ dma_addr_t exynos_drm_fb_dma_addr(struct drm_framebuffer *fb, int index)
 	return exynos_fb->dma_addr[index];
 }
 
+struct exynos_drm_gem *exynos_drm_fb_gem(struct drm_framebuffer *fb, int index)
+{
+	struct exynos_drm_fb *exynos_fb = to_exynos_fb(fb);
+
+	if (index < 0 || index >= MAX_FB_BUFFER)
+		return NULL;
+
+	return exynos_fb->exynos_gem[index];
+}
+
+bool exynos_drm_fb_is_colormap(struct drm_framebuffer *fb)
+{
+	if (!fb)
+		return false;
+
+	return to_exynos_fb(fb)->is_colormap;
+}
+
+u32 exynos_drm_fb_colormap(struct drm_framebuffer *fb)
+{
+	if (!fb)
+		return 0;
+
+	return to_exynos_fb(fb)->colormap;
+}
+
+bool exynos_drm_fb_is_protected(struct drm_framebuffer *fb)
+{
+	if (!fb)
+		return false;
+
+	return to_exynos_fb(fb)->is_protected;
+}
+
+bool exynos_drm_fb_is_afbc(struct drm_framebuffer *fb)
+{
+	if (!fb)
+		return false;
+
+	return to_exynos_fb(fb)->is_afbc;
+}
+
+u8 exynos_drm_fb_comp_src(struct drm_framebuffer *fb)
+{
+	if (!fb)
+		return 0;
+
+	return to_exynos_fb(fb)->comp_src;
+}
+
 static const struct drm_mode_config_funcs exynos_drm_mode_config_funcs = {
 	.fb_create = exynos_user_fb_create,
 	.output_poll_changed = exynos_drm_output_poll_changed,
@@ -206,6 +294,7 @@ void exynos_drm_mode_config_init(struct drm_device *dev)
 	 */
 	dev->mode_config.max_width = 4096;
 	dev->mode_config.max_height = 4096;
+	dev->mode_config.allow_fb_modifiers = true;
 
 	dev->mode_config.funcs = &exynos_drm_mode_config_funcs;
 }

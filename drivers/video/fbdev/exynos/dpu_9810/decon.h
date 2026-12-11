@@ -886,7 +886,7 @@ void decon_destroy_debugfs(struct decon_device *decon);
 #define DPU_EVENT_LOG_APPLY_REGION(...) do { } while(0)
 #define DPU_EVENT_SHOW(...) do { } while(0)
 #define decon_create_debugfs(...) do { } while(0)
-#define decon_destroy_debugfs(..) do { } while(0)
+#define decon_destroy_debugfs(...) do { } while(0)
 #endif
 
 
@@ -1122,6 +1122,7 @@ struct decon_device {
 	spinlock_t slock;
 
 	struct ion_client *ion_client;
+	struct dma_buf *(*drm_dmabufs)[3];
 
 	struct sync_timeline *timeline;
 	int timeline_max;
