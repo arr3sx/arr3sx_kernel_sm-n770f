@@ -15,11 +15,33 @@
 #include <linux/shmem_fs.h>
 #include <linux/dma-buf.h>
 #include <linux/pfn_t.h>
+#ifdef CONFIG_ION_EXYNOS
+#include <linux/exynos_ion.h>
+#include <linux/ion.h>
+#endif
 #include <drm/exynos_drm.h>
 
 #include "exynos_drm_drv.h"
 #include "exynos_drm_gem.h"
 #include "exynos_drm_iommu.h"
+
+#ifdef CONFIG_ION_EXYNOS
+static DEFINE_MUTEX(exynos_drm_ion_lock);
+static struct ion_client *exynos_drm_ion_client;
+
+static struct ion_client *exynos_drm_get_ion_client(void)
+{
+	mutex_lock(&exynos_drm_ion_lock);
+	if (!exynos_drm_ion_client) {
+		struct ion_client *client = exynos_ion_client_create("exynos-drm");
+
+		if (!IS_ERR(client))
+			exynos_drm_ion_client = client;
+	}
+	mutex_unlock(&exynos_drm_ion_lock);
+	return exynos_drm_ion_client;
+}
+#endif
 
 static int exynos_drm_alloc_buf(struct exynos_drm_gem *exynos_gem)
 {
@@ -69,8 +91,38 @@ static int exynos_drm_alloc_buf(struct exynos_drm_gem *exynos_gem)
 					     &exynos_gem->dma_addr, GFP_KERNEL,
 					     exynos_gem->dma_attrs);
 	if (!exynos_gem->cookie) {
+#ifdef CONFIG_ION_EXYNOS
+		struct ion_client *client = exynos_drm_get_ion_client();
+		struct ion_handle *handle;
+		struct dma_buf *dbuf;
+
+		if (!client) {
+			DRM_ERROR("failed to get ION client.\n");
+			goto err_free;
+		}
+		handle = ion_alloc(client, exynos_gem->size, 0,
+				   EXYNOS_ION_HEAP_SYSTEM_MASK, 0);
+		if (IS_ERR(handle)) {
+			DRM_ERROR("failed to ion_alloc buffer (%ld).\n",
+				  PTR_ERR(handle));
+			goto err_free;
+		}
+		dbuf = ion_share_dma_buf(client, handle);
+		if (IS_ERR_OR_NULL(dbuf)) {
+			DRM_ERROR("failed to ion_share_dma_buf.\n");
+			ion_free(client, handle);
+			goto err_free;
+		}
+		drm_free_large(exynos_gem->pages);
+		exynos_gem->pages = NULL;
+		exynos_gem->ion_handle = handle;
+		exynos_gem->ion_dmabuf = dbuf;
+		exynos_gem->dma_addr = 1;
+		return 0;
+#else
 		DRM_ERROR("failed to allocate buffer.\n");
 		goto err_free;
+#endif
 	}
 
 	ret = dma_get_sgtable_attrs(to_dma_dev(dev), &sgt, exynos_gem->cookie,
@@ -109,6 +161,21 @@ err_free:
 static void exynos_drm_free_buf(struct exynos_drm_gem *exynos_gem)
 {
 	struct drm_device *dev = exynos_gem->base.dev;
+
+#ifdef CONFIG_ION_EXYNOS
+	if (exynos_gem->ion_dmabuf || exynos_gem->ion_handle) {
+		if (exynos_gem->ion_dmabuf) {
+			dma_buf_put(exynos_gem->ion_dmabuf);
+			exynos_gem->ion_dmabuf = NULL;
+		}
+		if (exynos_gem->ion_handle && exynos_drm_ion_client) {
+			ion_free(exynos_drm_ion_client, exynos_gem->ion_handle);
+			exynos_gem->ion_handle = NULL;
+		}
+		exynos_gem->dma_addr = 0;
+		return;
+	}
+#endif
 
 	if (!exynos_gem->dma_addr) {
 		DRM_DEBUG_KMS("dma_addr is invalid.\n");
@@ -353,6 +420,11 @@ static int exynos_drm_gem_mmap_buffer(struct exynos_drm_gem *exynos_gem,
 	if (vm_size > exynos_gem->size)
 		return -EINVAL;
 
+#ifdef CONFIG_ION_EXYNOS
+	if (exynos_gem->ion_dmabuf)
+		return dma_buf_mmap(exynos_gem->ion_dmabuf, vma, 0);
+#endif
+
 	ret = dma_mmap_attrs(to_dma_dev(drm_dev), vma, exynos_gem->cookie,
 			     exynos_gem->dma_addr, exynos_gem->size,
 			     exynos_gem->dma_attrs);
@@ -541,10 +613,28 @@ int exynos_drm_gem_mmap(struct file *filp, struct vm_area_struct *vma)
 }
 
 /* low-level interface prime helpers */
+struct dma_buf *exynos_drm_gem_prime_export(struct drm_device *dev,
+					    struct drm_gem_object *obj,
+					    int flags)
+{
+#ifdef CONFIG_ION_EXYNOS
+	struct exynos_drm_gem *exynos_gem = to_exynos_gem(obj);
+
+	if (exynos_gem->ion_dmabuf) {
+		get_dma_buf(exynos_gem->ion_dmabuf);
+		return exynos_gem->ion_dmabuf;
+	}
+#endif
+	return drm_gem_prime_export(dev, obj, flags);
+}
+
 struct sg_table *exynos_drm_gem_prime_get_sg_table(struct drm_gem_object *obj)
 {
 	struct exynos_drm_gem *exynos_gem = to_exynos_gem(obj);
 	int npages;
+
+	if (!exynos_gem->pages)
+		return ERR_PTR(-EINVAL);
 
 	npages = exynos_gem->size >> PAGE_SHIFT;
 

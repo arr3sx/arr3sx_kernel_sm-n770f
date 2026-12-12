@@ -348,8 +348,12 @@ static void decon_free_unused_buf(struct decon_device *decon,
 
 	decon_info("%s, win[%d]plane[%d]\n", __func__, win, plane);
 
-	if (dma->attachment && dma->dma_addr)
-		ion_iovmm_unmap(dma->attachment, dma->dma_addr);
+	if (dma->attachment && dma->dma_addr) {
+		if (dma->ion_handle)
+			ion_iovmm_unmap(dma->attachment, dma->dma_addr);
+		else
+			iovmm_unmap(dma->attachment->dev, dma->dma_addr);
+	}
 	if (dma->attachment && dma->sg_table)
 		dma_buf_unmap_attachment(dma->attachment,
 				dma->sg_table, DMA_TO_DEVICE);
@@ -372,14 +376,18 @@ static void decon_free_dma_buf(struct decon_device *decon,
 
 	if (dma->fence)
 		fput(dma->fence->file);
-	ion_iovmm_unmap(dma->attachment, dma->dma_addr);
+	if (dma->ion_handle)
+		ion_iovmm_unmap(dma->attachment, dma->dma_addr);
+	else
+		iovmm_unmap(dma->attachment->dev, dma->dma_addr);
 
 	dma_buf_unmap_attachment(dma->attachment, dma->sg_table,
 			DMA_TO_DEVICE);
 
 	dma_buf_detach(dma->dma_buf, dma->attachment);
 	dma_buf_put(dma->dma_buf);
-	ion_free(decon->ion_client, dma->ion_handle);
+	if (dma->ion_handle)
+		ion_free(decon->ion_client, dma->ion_handle);
 	memset(dma, 0, sizeof(struct decon_dma_buf_data));
 #endif
 }
@@ -1385,15 +1393,23 @@ static unsigned int decon_map_ion_handle(struct decon_device *decon,
 	}
 
 	/* This is DVA(Device Virtual Address) for setting base address SFR */
-	dma->dma_addr = ion_iovmm_map(dma->attachment, 0,
-			dma->dma_buf->size, DMA_TO_DEVICE, 0);
+	if (ion_handle)
+		dma->dma_addr = ion_iovmm_map(dma->attachment, 0,
+				dma->dma_buf->size, DMA_TO_DEVICE, 0);
+	else
+		dma->dma_addr = iovmm_map(dev, dma->sg_table->sgl, 0,
+				dma->dma_buf->size, DMA_TO_DEVICE, 0);
 	if (!dma->dma_addr || IS_ERR_VALUE(dma->dma_addr)) {
 		decon_err("iovmm_map() failed: %pa\n", &dma->dma_addr);
 		goto err_iovmm_map;
 	}
 
-	exynos_ion_sync_dmabuf_for_device(dev, dma->dma_buf, dma->dma_buf->size,
-			DMA_TO_DEVICE);
+	if (ion_handle)
+		exynos_ion_sync_dmabuf_for_device(dev, dma->dma_buf,
+				dma->dma_buf->size, DMA_TO_DEVICE);
+	else
+		dma_sync_sg_for_device(dev, dma->sg_table->sgl,
+				dma->sg_table->nents, DMA_TO_DEVICE);
 
 	dma->ion_handle = ion_handle;
 
@@ -1439,13 +1455,8 @@ static int decon_import_buffer(struct decon_device *decon, int idx,
 			buf = decon->drm_dmabufs[idx][i];
 			get_dma_buf(buf);
 			handle = ion_import_dma_buf(decon->ion_client, buf);
-			if (IS_ERR(handle)) {
-				decon_err("failed to import drm dmabuf:%ld\n",
-						PTR_ERR(handle));
-				dma_buf_put(buf);
-				ret = PTR_ERR(handle);
-				goto fail;
-			}
+			if (IS_ERR(handle))
+				handle = NULL;
 		} else {
 			buf = dma_buf_get(config->fd_idma[i]);
 			if (IS_ERR_OR_NULL(buf)) {

@@ -43,6 +43,9 @@
  * P.S. this object would be transferred to user as kms_bo.handle so
  *	user can access the buffer through kms_bo.handle.
  */
+struct ion_handle;
+struct dma_buf;
+
 struct exynos_drm_gem {
 	struct drm_gem_object	base;
 	unsigned int		flags;
@@ -53,6 +56,8 @@ struct exynos_drm_gem {
 	unsigned long		dma_attrs;
 	struct page		**pages;
 	struct sg_table		*sgt;
+	struct ion_handle	*ion_handle;
+	struct dma_buf		*ion_dmabuf;
 };
 
 /* destroy a buffer with gem object */
@@ -122,6 +127,9 @@ int exynos_drm_gem_fault(struct vm_area_struct *vma, struct vm_fault *vmf);
 int exynos_drm_gem_mmap(struct file *filp, struct vm_area_struct *vma);
 
 /* low-level interface prime helpers */
+struct dma_buf *exynos_drm_gem_prime_export(struct drm_device *dev,
+					    struct drm_gem_object *obj,
+					    int flags);
 struct sg_table *exynos_drm_gem_prime_get_sg_table(struct drm_gem_object *obj);
 struct drm_gem_object *
 exynos_drm_gem_prime_import_sg_table(struct drm_device *dev,

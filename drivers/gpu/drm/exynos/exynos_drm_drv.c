@@ -12,6 +12,7 @@
  */
 
 #include <linux/pm_runtime.h>
+#include <linux/dma-mapping.h>
 #include <drm/drmP.h>
 #include <drm/drm_atomic.h>
 #include <drm/drm_atomic_helper.h>
@@ -119,6 +120,9 @@ static int exynos_drm_load(struct drm_device *dev, unsigned long flags)
 	}
 	DRM_INFO("Exynos DRM: using %s device for DMA mapping operations\n",
 		 dev_name(private->dma_dev));
+
+	arch_setup_dma_ops(private->dma_dev, 0, 0, NULL, false);
+	dma_coerce_mask_and_coherent(private->dma_dev, DMA_BIT_MASK(36));
 
 	/* create common IOMMU mapping for all devices attached to Exynos DRM */
 	ret = drm_create_iommu_mapping(dev);
@@ -393,7 +397,7 @@ static struct drm_driver exynos_drm_driver = {
 	.dumb_destroy		= drm_gem_dumb_destroy,
 	.prime_handle_to_fd	= drm_gem_prime_handle_to_fd,
 	.prime_fd_to_handle	= drm_gem_prime_fd_to_handle,
-	.gem_prime_export	= drm_gem_prime_export,
+	.gem_prime_export	= exynos_drm_gem_prime_export,
 	.gem_prime_import	= drm_gem_prime_import,
 	.gem_prime_get_sg_table	= exynos_drm_gem_prime_get_sg_table,
 	.gem_prime_import_sg_table	= exynos_drm_gem_prime_import_sg_table,
@@ -579,7 +583,7 @@ static int exynos_drm_platform_probe(struct platform_device *pdev)
 {
 	struct component_match *match;
 
-	pdev->dev.coherent_dma_mask = DMA_BIT_MASK(32);
+	dma_coerce_mask_and_coherent(&pdev->dev, DMA_BIT_MASK(36));
 	exynos_drm_driver.num_ioctls = ARRAY_SIZE(exynos_ioctls);
 
 	match = exynos_drm_match_add(&pdev->dev);

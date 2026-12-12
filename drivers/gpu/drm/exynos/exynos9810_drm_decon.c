@@ -15,6 +15,7 @@
 #include <linux/component.h>
 #include <linux/dma-buf.h>
 #include <linux/dma-mapping.h>
+#include <linux/fs.h>
 #include <linux/hrtimer.h>
 #include <linux/kernel.h>
 #include <linux/platform_device.h>
@@ -23,6 +24,7 @@
 #include "exynos_drm_crtc.h"
 #include "exynos_drm_drv.h"
 #include "exynos_drm_fb.h"
+#include "exynos_drm_gem.h"
 #include "exynos_drm_plane.h"
 
 #define EXYNOS9810_VBLANK_PERIOD_NS	16666667ULL
@@ -169,7 +171,8 @@ static void exynos9810_decon_atomic_flush(struct exynos_drm_crtc *crtc)
 {
 	struct exynos9810_decon_context *ctx = crtc->ctx;
 	struct exynos9810_drm_win_cfg wins[EXYNOS9810_MAX_WIN];
-	unsigned int i, k;
+	struct dma_buf *temp_dbufs[EXYNOS9810_MAX_WIN * 3];
+	unsigned int i, k, num_temp = 0;
 	int ret;
 
 	if (!ctx->enabled) {
@@ -222,9 +225,21 @@ static void exynos9810_decon_atomic_flush(struct exynos_drm_crtc *crtc)
 				struct dma_buf *dbuf = NULL;
 
 				if (gem) {
-					dbuf = gem->base.dma_buf;
+					if (gem->ion_dmabuf)
+						dbuf = gem->ion_dmabuf;
+					else
+						dbuf = gem->base.dma_buf;
 					if (!dbuf && gem->base.import_attach)
 						dbuf = gem->base.import_attach->dmabuf;
+					if (!dbuf && gem->cookie) {
+						dbuf = drm_gem_prime_export(ctx->drm_dev,
+									    &gem->base,
+									    O_RDWR);
+						if (!IS_ERR(dbuf))
+							temp_dbufs[num_temp++] = dbuf;
+						else
+							dbuf = NULL;
+					}
 				}
 				wins[slot].dmabufs[p] = dbuf;
 				if (dbuf)
@@ -271,6 +286,8 @@ static void exynos9810_decon_atomic_flush(struct exynos_drm_crtc *crtc)
 	}
 
 	ret = exynos9810_dpu_commit_drm(wins, EXYNOS9810_MAX_WIN);
+	for (i = 0; i < num_temp; i++)
+		dma_buf_put(temp_dbufs[i]);
 	if (ret)
 		pr_warn_ratelimited("exynos9810_decon: dpu_commit_drm failed (%d)\n",
 				    ret);
